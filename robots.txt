@@ -1,35 +1,46 @@
 User-agent: *
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 # Explicitly allow AI/LLM crawlers (GEO — Generative Engine Optimization)
 User-agent: GPTBot
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 User-agent: ChatGPT-User
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 User-agent: OAI-SearchBot
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 User-agent: PerplexityBot
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 User-agent: ClaudeBot
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 User-agent: Claude-Web
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 User-agent: Google-Extended
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 User-agent: Applebot-Extended
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 User-agent: CCBot
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 User-agent: Bytespider
 Allow: /
+Disallow: /MIH-CRM-Cloud.html
 
 Sitemap: https://www.massiveintegratedhomes.com.au/sitemap.xml
