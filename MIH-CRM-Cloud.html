@@ -186,6 +186,12 @@ textarea{resize:vertical;min-height:64px}
 .lead-card.quoted{border-left-color:var(--primary)}
 .lead-card.lost{border-left-color:#9ca3af;opacity:.8}
 .lead-card.fresh{border-left-color:#16a34a !important;background:#f0fdf4 !important;box-shadow:0 0 0 1px #bbf7d0,var(--shadow)}
+/* lead owners — Nathaniel: green, Mitch: navy → baby blue */
+.lead-card.fresh.own-mitch{border-left-color:#1e3a8a !important;background:#e3eaf8 !important;box-shadow:0 0 0 1px #a9bce4,var(--shadow)}
+.lead-card.own-nat-old{border-left-color:#86efac;background:#f6fef9}
+.lead-card.own-mitch-old{border-left-color:#89cff0;background:#f1f9fe}
+.badge.own-nat{background:#dcfce7;color:#15803d}
+.badge.own-mitch{background:#dbe4f5;color:#1e3a8a}
 .lead-search{width:100%;margin-bottom:12px}
 .lc-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap}
 .lc-name{font-weight:700;font-size:15px}
@@ -369,7 +375,7 @@ table.inv-items td{padding:9px 12px;border-bottom:1px solid #eee;font-size:12px}
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.04-55';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.04-56';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -566,11 +572,11 @@ const rowToCust=r=>({id:r.id,name:r.name,contact:r.contact,phone:r.phone,email:r
 const custToRow=c=>({id:c.id,name:c.name,contact:c.contact,phone:c.phone,email:c.email,abn:c.abn,address:c.address,notes:c.notes,archived:!!c.archived,owner_id:c.ownerId,owner_name:c.ownerName,updated_at:new Date().toISOString()});
 const rowToJob=r=>({id:r.id,title:r.title,customerId:r.customer_id,date:r.date,time:r.time,duration:Number(r.duration)||2,status:r.status,notes:r.notes,value:(r.value!=null?Number(r.value):null),
   stage:r.stage||(r.status==='done'?'done':'booked'),suburb:r.suburb||'',service:r.service||'',leadSource:r.lead_source||'',createdAt:r.created_at||null,
-  followupDate:r.followup_date||null,followupDone:r.followup_done===true,leadEmailId:r.lead_email_id||'',chaseCount:Number(r.chase_count)||0,lastChasedAt:r.last_chased_at||null,remindAt:r.remind_at||null,remindSent:r.remind_sent===true,
+  followupDate:r.followup_date||null,followupDone:r.followup_done===true,leadEmailId:r.lead_email_id||'',chaseCount:Number(r.chase_count)||0,lastChasedAt:r.last_chased_at||null,openedAt:r.opened_at||null,remindAt:r.remind_at||null,remindSent:r.remind_sent===true,
   googleEventId:r.google_event_id,calendarId:r.calendar_id,source:r.source,ownerId:r.owner_id,ownerName:r.owner_name});
 const jobToRow=j=>({id:j.id,title:j.title,customer_id:j.customerId||null,date:j.date||null,time:j.time||null,duration:j.duration||2,status:j.status,notes:j.notes,value:(j.value!=null&&j.value!==''?Number(j.value):null),
   stage:j.stage||'booked',suburb:j.suburb||null,service:j.service||null,lead_source:j.leadSource||null,
-  followup_date:j.followupDate||null,followup_done:!!j.followupDone,lead_email_id:j.leadEmailId||null,chase_count:j.chaseCount||0,last_chased_at:j.lastChasedAt||null,remind_at:j.remindAt||null,remind_sent:!!j.remindSent,
+  followup_date:j.followupDate||null,followup_done:!!j.followupDone,lead_email_id:j.leadEmailId||null,chase_count:j.chaseCount||0,last_chased_at:j.lastChasedAt||null,opened_at:j.openedAt||null,remind_at:j.remindAt||null,remind_sent:!!j.remindSent,
   google_event_id:j.googleEventId||null,calendar_id:j.calendarId||null,source:j.source||'local',owner_id:j.ownerId,owner_name:j.ownerName,updated_at:new Date().toISOString()});
 const rowToExp=r=>({id:r.id,jobId:r.job_id,invoiceId:r.invoice_id||'',date:r.date,category:r.category,description:r.description,amount:Number(r.amount)||0,gstInc:r.gst_inc!==false,recurring:r.recurring||'',receiptPath:r.receipt_path||'',shared:r.shared===true,paidBy:r.paid_by||'',payStatus:r.pay_status||(r.shared===true?'owed':'paid'),reimbursedAt:r.reimbursed_at||null,paidFrom:r.paid_from||'',importRef:r.import_ref||'',ownerId:r.owner_id,ownerName:r.owner_name});
 const expToRow=e=>({id:e.id,job_id:e.jobId||null,invoice_id:e.invoiceId||null,date:e.date||null,category:e.category,description:e.description,amount:e.amount||0,gst_inc:e.gstInc!==false,recurring:e.recurring||null,receipt_path:e.receiptPath||null,shared:!!e.shared,paid_by:e.paidBy||null,pay_status:e.payStatus||'paid',reimbursed_at:e.reimbursedAt||null,paid_from:e.paidFrom||null,import_ref:e.importRef||null,owner_id:e.ownerId,owner_name:e.ownerName,updated_at:new Date().toISOString()});
@@ -636,7 +642,7 @@ async function upsertCust(c){
 async function upsertJob(j){
   const row=jobToRow(j);
   // tolerate columns that may not be migrated yet
-  const optional=['value','stage','suburb','service','lead_source','followup_date','followup_done','lead_email_id','chase_count','last_chased_at','remind_at','remind_sent'];
+  const optional=['value','stage','suburb','service','lead_source','followup_date','followup_done','lead_email_id','chase_count','last_chased_at','opened_at','remind_at','remind_sent'];
   for(let n=0;n<14;n++){
     const {error}=await sb.from('jobs').upsert(row);
     if(!error) return;
@@ -906,7 +912,12 @@ function textMatch(q,fields){
     || (q.replace(/\D/g,'').length>=4 && digits.includes(q.replace(/\D/g,'')));
 }
 function custFields(c){ c=c||{}; return [c.name,c.contact,c.phone,c.email,c.address]; }
-function freshOpen(j){ return !!(j.lastChasedAt&&!j.date&&(j.stage==='lead'||j.stage==='quoted')&&!isNewLead(j)&&(Date.now()-new Date(j.lastChasedAt))<864e5); }
+function openedTime(j){ return j.openedAt||(j.chaseCount<=1?j.lastChasedAt:null); }
+function freshOpen(j){ const t=openedTime(j); return !!(t&&!j.date&&(j.stage==='lead'||j.stage==='quoted')&&!isNewLead(j)&&(Date.now()-new Date(t))<864e5); }
+// who owns an open lead: whoever moved it into Open
+function leadOwnerKey(j){ const n=(j.ownerName||'').toLowerCase(); return /^nat/.test(n)?'nat':(/^mitch/.test(n)?'mitch':''); }
+// on the first chase / quote, the person doing it takes the lead
+function claimLead(j){ return isNewLead(j)?{ownerId:me.id,ownerName:me.name,openedAt:new Date().toISOString()}:{}; }
 function leadMatches(j,q){ return textMatch(q,custFields(custById(j.customerId)).concat([j.title,j.suburb,j.service,j.notes])); }
 function viewLeads(){
   document.getElementById('topAction').innerHTML=filterSeg()+`<button class="btn" style="margin-left:12px" onclick="openLead()">+ New lead</button>`;
@@ -937,7 +948,7 @@ function renderLeadList(){
       :emptyState('☎','No new leads','New enquiries land here until you chase them the first time.');
   else body=open.length?[...open].sort((a,b)=>{
         const fa=freshOpen(a)?0:1, fb=freshOpen(b)?0:1; if(fa!==fb) return fa-fb;                 // just-moved leads first
-        if(!fa) return (b.lastChasedAt||'').localeCompare(a.lastChasedAt||'');
+        if(!fa) return (openedTime(b)||'').localeCompare(openedTime(a)||'');
         const x=leadDue(a)?0:1, y=leadDue(b)?0:1; return x-y||(a.followupDate||'9999').localeCompare(b.followupDate||'9999'); }).map(leadCard).join('')
       :emptyState('☎','No open leads','Leads move here once you\'ve chased them, until they\'re booked or lost.');
   el.innerHTML=body;
@@ -945,7 +956,9 @@ function renderLeadList(){
 function leadCard(j){
   const c=custById(j.customerId)||{}; const tel=telLink(c.phone); const lost=j.stage==='lost';
   const docs=DB.invoices.filter(i=>i.jobId===j.id);
-  const cls='lead-card'+(lost?' lost':(freshOpen(j)?' fresh':(leadDue(j)?' due':(j.stage==='quoted'?' quoted':''))));
+  const ok=(!lost&&!isNewLead(j))?leadOwnerKey(j):'';
+  const cls='lead-card'+(lost?' lost':(freshOpen(j)?' fresh'+(ok?' own-'+ok:''):(ok?' own-'+ok+'-old':(leadDue(j)?' due':(j.stage==='quoted'?' quoted':'')))));
+  const ownTag=ok?`<span class="badge own-${ok}" style="margin-left:6px">${esc(j.ownerName)}</span>`:'';
   const meta=[j.service,(j.suburb||c.address||''),j.leadSource&&('via '+j.leadSource),leadAge(j)&&('in '+leadAge(j))].filter(Boolean).map(esc).join(' · ');
   const acts=[];
   if(tel){ acts.push(`<a class="btn sm" href="tel:${esc(tel)}">📞 Call</a>`,`<a class="btn line sm" href="sms:${esc(tel)}">💬 Text</a>`); }
@@ -961,7 +974,7 @@ function leadCard(j){
   else acts.push(`<button class="btn ghost sm" onclick="reopenLead('${j.id}')">↺ Reopen</button>`,`<button class="btn line sm" onclick="openLead('${j.id}')">Edit</button>`);
   const docHtml=docs.length?`<div class="lc-docs">${docs.map(d=>`<a href="#" onclick="previewInvoice('${d.id}');return false">${esc(d.number)} · ${d.type==='quote'?'quote':'invoice'} ${money(invTotal(d))}</a> ${invBadge(d.status)}`).join(' &nbsp; ')}</div>`:'';
   return `<div class="${cls}">
-    <div class="lc-top"><div><div class="lc-name">${isNewLead(j)?'<span class="badge purple" style="margin-right:6px">NEW</span>':''}${freshOpen(j)?'<span class="badge green" style="margin-right:6px">JUST MOVED TO OPEN</span>':''}${esc(c.name||j.title)}</div><div class="lc-meta">${meta}</div></div>
+    <div class="lc-top"><div><div class="lc-name">${isNewLead(j)?'<span class="badge purple" style="margin-right:6px">NEW</span>':''}${freshOpen(j)?`<span class="badge ${ok?'own-'+ok:'green'}" style="margin-right:6px">JUST MOVED TO OPEN</span>`:''}${esc(c.name||j.title)}${ownTag}</div><div class="lc-meta">${meta}</div></div>
       <div style="text-align:right">${lost?'<span class="badge gray">Lost</span>':followupLabel(j)}${(j.stage==='quoted'&&!lost)?' <span class="badge purple">Quoted</span>':''}</div></div>
     ${j.notes?`<div class="lc-msg">${esc(j.notes)}</div>`:''}${docHtml}
     <div class="lc-actions">${acts.join('')}</div>
@@ -1042,7 +1055,7 @@ async function saveChase(id){
   const j=DB.jobs.find(x=>x.id===id); if(!j) return;
   const fu=chasePickerValue('ch'), note=val('ch_note').trim(), later=val('ch_sel')==='today6h';
   const remindAt=later?new Date(Date.now()+6*3600e3).toISOString():null;
-  const upd=Object.assign({},j,{notes:stampNote(j,note||(later?'Texted — call back later today':'Chased')),followupDate:fu,followupDone:!fu,
+  const upd=Object.assign({},j,claimLead(j),{notes:stampNote(j,note||(later?'Texted — call back later today':'Chased')),followupDate:fu,followupDone:!fu,
     chaseCount:(j.chaseCount||0)+1,lastChasedAt:new Date().toISOString(),remindAt,remindSent:false});
   try{ await upsertJob(upd); }catch(e){ return toast('Save failed: '+e.message); }
   Object.assign(j,upd); closeModal(); render();
@@ -1840,7 +1853,7 @@ async function saveInvoice(id){
   if(!id && type==='quote' && obj.jobId){
     const lj=DB.jobs.find(x=>x.id===obj.jobId);
     if(lj && !lj.date && lj.stage==='lead'){
-      const upd=Object.assign({},lj,{stage:'quoted',followupDate:addDaysISO(3),followupDone:false},isNewLead(lj)?{lastChasedAt:new Date().toISOString()}:{});
+      const upd=Object.assign({},lj,{stage:'quoted',followupDate:addDaysISO(3),followupDone:false},isNewLead(lj)?Object.assign({lastChasedAt:new Date().toISOString()},claimLead(lj)):{});
       try{ await upsertJob(upd); Object.assign(lj,upd); }catch(e){ console.warn(e); }
     }
   }
