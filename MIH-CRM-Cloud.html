@@ -3,7 +3,6 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="robots" content="noindex, nofollow">
 <title>MIH CRM — Cloud</title>
 <link rel="icon" type="image/png" href="milogo.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -187,6 +186,12 @@ textarea{resize:vertical;min-height:64px}
 .lead-card.quoted{border-left-color:var(--primary)}
 .lead-card.lost{border-left-color:#9ca3af;opacity:.8}
 .lead-card.fresh{border-left-color:#16a34a !important;background:#f0fdf4 !important;box-shadow:0 0 0 1px #bbf7d0,var(--shadow)}
+/* lead owners — Nathaniel: green, Mitch: navy → baby blue */
+.lead-card.fresh.own-mitch{border-left-color:#1e3a8a !important;background:#e3eaf8 !important;box-shadow:0 0 0 1px #a9bce4,var(--shadow)}
+.lead-card.own-nat-old{border-left-color:#86efac;background:#f6fef9}
+.lead-card.own-mitch-old{border-left-color:#89cff0;background:#f1f9fe}
+.badge.own-nat{background:#dcfce7;color:#15803d}
+.badge.own-mitch{background:#dbe4f5;color:#1e3a8a}
 .lead-search{width:100%;margin-bottom:12px}
 .lc-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap}
 .lc-name{font-weight:700;font-size:15px}
@@ -370,7 +375,7 @@ table.inv-items td{padding:9px 12px;border-bottom:1px solid #eee;font-size:12px}
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.11.26-54';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.04-56';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -426,6 +431,8 @@ async function maybeSignIn(s){
   if(!s){ appReady=false; hide('loading'); showLogin(); return; }
   // keep the Google token fresh, but DON'T rebuild the UI on every token refresh (that was closing open forms)
   if(s.provider_token){ GAuth.token=s.provider_token; GAuth.connected=true; GAuth.needReconnect=false; try{ saveGTok(s.provider_token); }catch(e){} }
+  // keep Google's long-life refresh token so the CRM can renew the hourly Google token by itself
+  if(s.provider_refresh_token){ sb.from('google_tokens').upsert({user_id:s.user.id,refresh_token:s.provider_refresh_token,updated_at:new Date().toISOString()}).then(r=>{ if(r.error) console.warn('google_tokens',r.error); }); }
   if(appReady) return;
   appReady=true;
   await onSignedIn(s);
@@ -478,6 +485,30 @@ async function signIn(){
 }
 async function signOut(){ await sb.auth.signOut(); GAuth.token=null; GAuth.connected=false; location.reload(); }
 
+/* ---- Google token renewal (no more signing in every hour) ---- */
+let gRefreshing=null;
+function gTokExpired(){ try{ const o=JSON.parse(localStorage.getItem('mih_gtok')||'null'); return !o||o.e<Date.now()+60000; }catch(e){ return true; } }
+function refreshGoogleToken(){
+  if(gRefreshing) return gRefreshing;
+  gRefreshing=(async()=>{
+    try{
+      const {data,error}=await sb.functions.invoke('google-token',{body:{}});
+      if(error||!data||!data.access_token) return false;
+      GAuth.token=data.access_token; GAuth.connected=true; GAuth.needReconnect=false; saveGTok(data.access_token); return true;
+    }catch(e){ return false; }
+    finally{ setTimeout(()=>{ gRefreshing=null; },0); }
+  })();
+  return gRefreshing;
+}
+async function haveGoogle(){ if(GAuth.token&&!gTokExpired()) return true; return await refreshGoogleToken(); }
+async function gFetch(url,opts){
+  opts=opts||{};
+  if(!GAuth.token||gTokExpired()) await refreshGoogleToken();
+  const go=()=>fetch(url,Object.assign({},opts,{headers:Object.assign({},opts.headers||{},{'Authorization':'Bearer '+GAuth.token})}));
+  let r=await go();
+  if(r.status===401&&await refreshGoogleToken()) r=await go();
+  return r;
+}
 function saveGTok(t){ try{ localStorage.setItem('mih_gtok',JSON.stringify({t,e:Date.now()+3300000})); }catch(e){} }
 function loadGTok(){ try{ const o=JSON.parse(localStorage.getItem('mih_gtok')||'null'); if(o&&o.e>Date.now()) return o.t; localStorage.removeItem('mih_gtok'); }catch(e){} return null; }
 async function onSignedIn(session){
@@ -499,6 +530,8 @@ async function onSignedIn(session){
     render();
     { const n=dueLeads().length; if(n) setTimeout(()=>toast('☎ '+n+' lead'+(n>1?'s':'')+' to chase today'),700); }
     if(location.hash==='#leads') go('leads');
+    if(!GAuth.token||gTokExpired()) refreshGoogleToken().then(ok=>{ if(ok&&currentView==='calendar') render(); });
+    setInterval(()=>{ if(gTokExpired()) refreshGoogleToken(); },5*60*1000);
     startLeadAlerts();
   }catch(e){ console.error(e); appReady=false; hide('loading'); showLogin('Could not load your workspace: '+(e.message||e)); }
 }
@@ -539,11 +572,11 @@ const rowToCust=r=>({id:r.id,name:r.name,contact:r.contact,phone:r.phone,email:r
 const custToRow=c=>({id:c.id,name:c.name,contact:c.contact,phone:c.phone,email:c.email,abn:c.abn,address:c.address,notes:c.notes,archived:!!c.archived,owner_id:c.ownerId,owner_name:c.ownerName,updated_at:new Date().toISOString()});
 const rowToJob=r=>({id:r.id,title:r.title,customerId:r.customer_id,date:r.date,time:r.time,duration:Number(r.duration)||2,status:r.status,notes:r.notes,value:(r.value!=null?Number(r.value):null),
   stage:r.stage||(r.status==='done'?'done':'booked'),suburb:r.suburb||'',service:r.service||'',leadSource:r.lead_source||'',createdAt:r.created_at||null,
-  followupDate:r.followup_date||null,followupDone:r.followup_done===true,leadEmailId:r.lead_email_id||'',chaseCount:Number(r.chase_count)||0,lastChasedAt:r.last_chased_at||null,remindAt:r.remind_at||null,remindSent:r.remind_sent===true,
+  followupDate:r.followup_date||null,followupDone:r.followup_done===true,leadEmailId:r.lead_email_id||'',chaseCount:Number(r.chase_count)||0,lastChasedAt:r.last_chased_at||null,openedAt:r.opened_at||null,remindAt:r.remind_at||null,remindSent:r.remind_sent===true,
   googleEventId:r.google_event_id,calendarId:r.calendar_id,source:r.source,ownerId:r.owner_id,ownerName:r.owner_name});
 const jobToRow=j=>({id:j.id,title:j.title,customer_id:j.customerId||null,date:j.date||null,time:j.time||null,duration:j.duration||2,status:j.status,notes:j.notes,value:(j.value!=null&&j.value!==''?Number(j.value):null),
   stage:j.stage||'booked',suburb:j.suburb||null,service:j.service||null,lead_source:j.leadSource||null,
-  followup_date:j.followupDate||null,followup_done:!!j.followupDone,lead_email_id:j.leadEmailId||null,chase_count:j.chaseCount||0,last_chased_at:j.lastChasedAt||null,remind_at:j.remindAt||null,remind_sent:!!j.remindSent,
+  followup_date:j.followupDate||null,followup_done:!!j.followupDone,lead_email_id:j.leadEmailId||null,chase_count:j.chaseCount||0,last_chased_at:j.lastChasedAt||null,opened_at:j.openedAt||null,remind_at:j.remindAt||null,remind_sent:!!j.remindSent,
   google_event_id:j.googleEventId||null,calendar_id:j.calendarId||null,source:j.source||'local',owner_id:j.ownerId,owner_name:j.ownerName,updated_at:new Date().toISOString()});
 const rowToExp=r=>({id:r.id,jobId:r.job_id,invoiceId:r.invoice_id||'',date:r.date,category:r.category,description:r.description,amount:Number(r.amount)||0,gstInc:r.gst_inc!==false,recurring:r.recurring||'',receiptPath:r.receipt_path||'',shared:r.shared===true,paidBy:r.paid_by||'',payStatus:r.pay_status||(r.shared===true?'owed':'paid'),reimbursedAt:r.reimbursed_at||null,paidFrom:r.paid_from||'',importRef:r.import_ref||'',ownerId:r.owner_id,ownerName:r.owner_name});
 const expToRow=e=>({id:e.id,job_id:e.jobId||null,invoice_id:e.invoiceId||null,date:e.date||null,category:e.category,description:e.description,amount:e.amount||0,gst_inc:e.gstInc!==false,recurring:e.recurring||null,receipt_path:e.receiptPath||null,shared:!!e.shared,paid_by:e.paidBy||null,pay_status:e.payStatus||'paid',reimbursed_at:e.reimbursedAt||null,paid_from:e.paidFrom||null,import_ref:e.importRef||null,owner_id:e.ownerId,owner_name:e.ownerName,updated_at:new Date().toISOString()});
@@ -609,7 +642,7 @@ async function upsertCust(c){
 async function upsertJob(j){
   const row=jobToRow(j);
   // tolerate columns that may not be migrated yet
-  const optional=['value','stage','suburb','service','lead_source','followup_date','followup_done','lead_email_id','chase_count','last_chased_at','remind_at','remind_sent'];
+  const optional=['value','stage','suburb','service','lead_source','followup_date','followup_done','lead_email_id','chase_count','last_chased_at','opened_at','remind_at','remind_sent'];
   for(let n=0;n<14;n++){
     const {error}=await sb.from('jobs').upsert(row);
     if(!error) return;
@@ -871,11 +904,21 @@ function leadBannerHtml(){
 }
 let leadTab=null, leadQuery='';
 /* leads moved into Open in the last 24 h — highlighted green and kept at the top */
-function freshOpen(j){ return !!(j.lastChasedAt&&!j.date&&(j.stage==='lead'||j.stage==='quoted')&&!isNewLead(j)&&(Date.now()-new Date(j.lastChasedAt))<864e5); }
-function leadMatches(j,q){
-  const c=custById(j.customerId)||{};
-  return [c.name,c.phone,(c.phone||'').replace(/\D/g,''),c.email,c.address,j.title,j.suburb,j.service,j.notes].some(f=>(f||'').toLowerCase().includes(q));
+/* search helper: every word must appear somewhere; phone numbers match with or without spaces */
+function textMatch(q,fields){
+  const hay=fields.filter(Boolean).join(' ').toLowerCase(), digits=hay.replace(/\D/g,'');
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(w=>{
+    const wd=w.replace(/\D/g,''); return hay.includes(w)||(wd.length>=3&&wd.length===w.replace(/[^\d+()-]/g,'').length&&digits.includes(wd)); })
+    || (q.replace(/\D/g,'').length>=4 && digits.includes(q.replace(/\D/g,'')));
 }
+function custFields(c){ c=c||{}; return [c.name,c.contact,c.phone,c.email,c.address]; }
+function openedTime(j){ return j.openedAt||(j.chaseCount<=1?j.lastChasedAt:null); }
+function freshOpen(j){ const t=openedTime(j); return !!(t&&!j.date&&(j.stage==='lead'||j.stage==='quoted')&&!isNewLead(j)&&(Date.now()-new Date(t))<864e5); }
+// who owns an open lead: whoever moved it into Open
+function leadOwnerKey(j){ const n=(j.ownerName||'').toLowerCase(); return /^nat/.test(n)?'nat':(/^mitch/.test(n)?'mitch':''); }
+// on the first chase / quote, the person doing it takes the lead
+function claimLead(j){ return isNewLead(j)?{ownerId:me.id,ownerName:me.name,openedAt:new Date().toISOString()}:{}; }
+function leadMatches(j,q){ return textMatch(q,custFields(custById(j.customerId)).concat([j.title,j.suburb,j.service,j.notes])); }
 function viewLeads(){
   document.getElementById('topAction').innerHTML=filterSeg()+`<button class="btn" style="margin-left:12px" onclick="openLead()">+ New lead</button>`;
   const nw=newLeads(), open=workingLeads(), lost=lostLeads();
@@ -883,7 +926,7 @@ function viewLeads(){
   const tab=(k,l,n)=>`<button class="${leadTab===k?'on':''}" onclick="leadTab='${k}';leadQuery='';viewLeads()">${l} (${n})</button>`;
   const seg=`<div class="seg">${tab('new','New',nw.length)}${tab('open','Open',open.length)}${tab('lost','Lost',lost.length)}</div>`;
   const tools=`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">${seg}<button class="btn line sm" onclick="go('customers')">◍ Contacts</button>${alertsBtnHtml()}</div>
-    <input id="leadSearch" class="lead-search" type="search" autocomplete="off" placeholder="🔍 Search all leads — name, phone, suburb, service, notes…" value="${esc(leadQuery)}" oninput="leadQuery=this.value;renderLeadList()">`;
+    <input id="leadSearch" class="lead-search" type="search" autocomplete="off" placeholder="🔍 Search leads — name, phone, address, suburb, service, notes…" value="${esc(leadQuery)}" oninput="leadQuery=this.value;renderLeadList()">`;
   document.getElementById('content').innerHTML=tools+'<div id="leadList"></div>';
   renderLeadList();
   const box=document.getElementById('leadSearch'); if(box&&leadQuery){ box.focus(); box.setSelectionRange(box.value.length,box.value.length); }
@@ -905,7 +948,7 @@ function renderLeadList(){
       :emptyState('☎','No new leads','New enquiries land here until you chase them the first time.');
   else body=open.length?[...open].sort((a,b)=>{
         const fa=freshOpen(a)?0:1, fb=freshOpen(b)?0:1; if(fa!==fb) return fa-fb;                 // just-moved leads first
-        if(!fa) return (b.lastChasedAt||'').localeCompare(a.lastChasedAt||'');
+        if(!fa) return (openedTime(b)||'').localeCompare(openedTime(a)||'');
         const x=leadDue(a)?0:1, y=leadDue(b)?0:1; return x-y||(a.followupDate||'9999').localeCompare(b.followupDate||'9999'); }).map(leadCard).join('')
       :emptyState('☎','No open leads','Leads move here once you\'ve chased them, until they\'re booked or lost.');
   el.innerHTML=body;
@@ -913,7 +956,9 @@ function renderLeadList(){
 function leadCard(j){
   const c=custById(j.customerId)||{}; const tel=telLink(c.phone); const lost=j.stage==='lost';
   const docs=DB.invoices.filter(i=>i.jobId===j.id);
-  const cls='lead-card'+(lost?' lost':(freshOpen(j)?' fresh':(leadDue(j)?' due':(j.stage==='quoted'?' quoted':''))));
+  const ok=(!lost&&!isNewLead(j))?leadOwnerKey(j):'';
+  const cls='lead-card'+(lost?' lost':(freshOpen(j)?' fresh'+(ok?' own-'+ok:''):(ok?' own-'+ok+'-old':(leadDue(j)?' due':(j.stage==='quoted'?' quoted':'')))));
+  const ownTag=ok?`<span class="badge own-${ok}" style="margin-left:6px">${esc(j.ownerName)}</span>`:'';
   const meta=[j.service,(j.suburb||c.address||''),j.leadSource&&('via '+j.leadSource),leadAge(j)&&('in '+leadAge(j))].filter(Boolean).map(esc).join(' · ');
   const acts=[];
   if(tel){ acts.push(`<a class="btn sm" href="tel:${esc(tel)}">📞 Call</a>`,`<a class="btn line sm" href="sms:${esc(tel)}">💬 Text</a>`); }
@@ -929,7 +974,7 @@ function leadCard(j){
   else acts.push(`<button class="btn ghost sm" onclick="reopenLead('${j.id}')">↺ Reopen</button>`,`<button class="btn line sm" onclick="openLead('${j.id}')">Edit</button>`);
   const docHtml=docs.length?`<div class="lc-docs">${docs.map(d=>`<a href="#" onclick="previewInvoice('${d.id}');return false">${esc(d.number)} · ${d.type==='quote'?'quote':'invoice'} ${money(invTotal(d))}</a> ${invBadge(d.status)}`).join(' &nbsp; ')}</div>`:'';
   return `<div class="${cls}">
-    <div class="lc-top"><div><div class="lc-name">${isNewLead(j)?'<span class="badge purple" style="margin-right:6px">NEW</span>':''}${freshOpen(j)?'<span class="badge green" style="margin-right:6px">JUST MOVED TO OPEN</span>':''}${esc(c.name||j.title)}</div><div class="lc-meta">${meta}</div></div>
+    <div class="lc-top"><div><div class="lc-name">${isNewLead(j)?'<span class="badge purple" style="margin-right:6px">NEW</span>':''}${freshOpen(j)?`<span class="badge ${ok?'own-'+ok:'green'}" style="margin-right:6px">JUST MOVED TO OPEN</span>`:''}${esc(c.name||j.title)}${ownTag}</div><div class="lc-meta">${meta}</div></div>
       <div style="text-align:right">${lost?'<span class="badge gray">Lost</span>':followupLabel(j)}${(j.stage==='quoted'&&!lost)?' <span class="badge purple">Quoted</span>':''}</div></div>
     ${j.notes?`<div class="lc-msg">${esc(j.notes)}</div>`:''}${docHtml}
     <div class="lc-actions">${acts.join('')}</div>
@@ -1010,7 +1055,7 @@ async function saveChase(id){
   const j=DB.jobs.find(x=>x.id===id); if(!j) return;
   const fu=chasePickerValue('ch'), note=val('ch_note').trim(), later=val('ch_sel')==='today6h';
   const remindAt=later?new Date(Date.now()+6*3600e3).toISOString():null;
-  const upd=Object.assign({},j,{notes:stampNote(j,note||(later?'Texted — call back later today':'Chased')),followupDate:fu,followupDone:!fu,
+  const upd=Object.assign({},j,claimLead(j),{notes:stampNote(j,note||(later?'Texted — call back later today':'Chased')),followupDate:fu,followupDone:!fu,
     chaseCount:(j.chaseCount||0)+1,lastChasedAt:new Date().toISOString(),remindAt,remindSent:false});
   try{ await upsertJob(upd); }catch(e){ return toast('Save failed: '+e.message); }
   Object.assign(j,upd); closeModal(); render();
@@ -1250,7 +1295,18 @@ function remindersForJobHtml(jobId){
 /* =====================================================================
    CALENDAR & JOBS
    ===================================================================== */
-let calYear,calMonth,calMode=null;
+let calYear,calMonth,calMode=null,calQuery='';
+function calSearchBox(){ return `<input id="calSearch" type="search" autocomplete="off" style="margin:10px 0 4px" placeholder="🔍 Search jobs — customer name, phone, address, job title…" value="${esc(calQuery)}" oninput="calQuery=this.value;renderCalSearch()">`; }
+function renderCalSearch(){
+  const res=document.getElementById('calResults'), main=document.getElementById('calMain'); if(!res||!main) return;
+  const q=(calQuery||'').trim();
+  if(!q){ res.innerHTML=''; res.classList.add('hidden'); main.classList.remove('hidden'); return; }
+  const hits=mineOnly(DB.jobs.filter(j=>j.date)).filter(j=>textMatch(q,custFields(custById(j.customerId)).concat([j.title,j.notes,j.suburb])))
+    .sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  main.classList.add('hidden'); res.classList.remove('hidden');
+  res.innerHTML=hits.length?`<div class="hint" style="margin:6px 0">${hits.length} job${hits.length===1?'':'s'} found (newest first)</div>`+groupAgenda(hits,todayISO())
+    :emptyState('🔍','No matching jobs','Nothing matches “'+esc(calQuery)+'”. Leads are searched on the Leads tab.');
+}
 function viewCalendar(){
   const isMobile=window.matchMedia('(max-width:860px)').matches;
   if(calMode===null) calMode=isMobile?'agenda':'month';
@@ -1261,8 +1317,9 @@ function viewCalendar(){
   if(calMode==='agenda'){
     document.getElementById('content').innerHTML=`<div class="card pad">
       <div class="section-head"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${toggle}${gbtn}</div></div>
-      <div id="agenda"></div></div>`;
-    renderAgenda();
+      ${calSearchBox()}<div id="calResults" class="hidden"></div>
+      <div id="calMain"><div id="agenda"></div></div></div>`;
+    renderAgenda(); renderCalSearch(); focusEnd('calSearch',calQuery);
   } else {
     const monthName=new Date(calYear,calMonth,1).toLocaleDateString('en-AU',{month:'long',year:'numeric'});
     document.getElementById('content').innerHTML=`
@@ -1271,15 +1328,19 @@ function viewCalendar(){
           <div class="cal-nav"><button class="btn line sm" onclick="calStep(-1)">‹</button><b>${monthName}</b><button class="btn line sm" onclick="calStep(1)">›</button><button class="btn ghost sm" onclick="calToday()">Today</button></div>
           <div style="display:flex;gap:8px;align-items:center">${toggle}${gbtn}</div>
         </div>
+        ${calSearchBox()}<div id="calResults" class="hidden"></div>
+        <div id="calMain">
         <div class="cal-grid">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=>`<div class="cal-dow">${d}</div>`).join('')}</div>
         <div class="cal-grid" id="calCells"></div>
         <div style="margin-top:12px">${DB.members.map(m=>`<span class="owner-tag" style="margin-right:14px"><span class="owner-dot" style="background:${esc(m.color||'#7c3aed')}"></span>${esc(m.name||m.email)}</span>`).join('')}</div>
+        </div>
       </div>
       <div class="card pad"><div class="section-head"><h2>All jobs</h2></div><div id="jobList"></div></div>`;
-    renderCalCells(); renderJobList();
+    renderCalCells(); renderJobList(); renderCalSearch(); focusEnd('calSearch',calQuery);
   }
 }
 function setCalMode(m){ calMode=m; viewCalendar(); }
+function focusEnd(id,q){ const b=document.getElementById(id); if(b&&q){ b.focus(); b.setSelectionRange(b.value.length,b.value.length); } }
 function renderAgenda(){
   const el=document.getElementById('agenda'); if(!el) return;
   const today=todayISO();
@@ -1530,20 +1591,27 @@ document.addEventListener('click',e=>{ const r=document.getElementById('custResu
 function invTotal(i){ return (i.lines||[]).reduce((s,l)=>s+(Number(l.qty)||0)*(Number(l.price)||0),0); }
 function invGST(i){ return invTotal(i)/GST_DIVISOR; }
 function invBadge(s){ return {draft:'<span class="badge gray">Draft</span>',sent:'<span class="badge amber">Sent</span>',paid:'<span class="badge green">Paid</span>',accepted:'<span class="badge green">Accepted</span>',declined:'<span class="badge red">Declined</span>'}[s]||''; }
-let invMode='invoice';
+let invMode='invoice', invQuery='';
 function invModeSeg(){ return `<div class="seg"><button class="${invMode==='invoice'?'on':''}" onclick="invMode='invoice';render()">Invoices</button><button class="${invMode==='quote'?'on':''}" onclick="invMode='quote';render()">Quotes</button></div>`; }
 function viewInvoices(){
   const q=invMode==='quote';
   document.getElementById('viewTitle').textContent=q?'Quotes':'Invoices';
   document.getElementById('viewSub').textContent=q?'Create and send quotes':'Create and manage invoices';
   document.getElementById('topAction').innerHTML=invModeSeg()+` <button class="btn" style="margin-left:10px" onclick="openInvoice(null,null,null,'${invMode}')">+ New ${q?'quote':'invoice'}</button>`;
-  const list=mineOnly(DB.invoices.filter(i=> q ? i.type==='quote' : i.type!=='quote')).reverse();
   const c=document.getElementById('content');
-  if(!list.length){ c.innerHTML=`<div class="card">${emptyState('▣','No '+(q?'quotes':'invoices')+' yet','Create your first '+(q?'quote':'MIH invoice')+'.')}</div>`; return; }
-  c.innerHTML=`<div class="card"><table><thead><tr><th>${q?'Quote':'Invoice'}</th><th>Customer</th><th>Status</th><th>By</th><th style="text-align:right">Total</th><th></th></tr></thead><tbody>${list.map(i=>`
+  c.innerHTML=`<div class="card pad" style="margin-bottom:14px"><input id="invSearch" type="search" autocomplete="off" placeholder="🔍 Search ${q?'quotes':'invoices'} — number, customer name, phone, address, project…" value="${esc(invQuery)}" oninput="invQuery=this.value;renderInvList()"></div><div id="invList"></div>`;
+  renderInvList(); focusEnd('invSearch',invQuery);
+}
+function renderInvList(){
+  const q=invMode==='quote'; const el=document.getElementById('invList'); if(!el) return;
+  const term=(invQuery||'').trim();
+  let list=mineOnly(DB.invoices.filter(i=> q ? i.type==='quote' : i.type!=='quote')).reverse();
+  if(term) list=list.filter(i=>textMatch(term,custFields(custById(i.customerId)).concat([i.number,i.project,(i.lines||[]).map(l=>l.desc).join(' ')])));
+  if(!list.length){ el.innerHTML=`<div class="card">${term?emptyState('🔍','No matches','No '+(q?'quotes':'invoices')+' match “'+esc(invQuery)+'”.'):emptyState('▣','No '+(q?'quotes':'invoices')+' yet','Create your first '+(q?'quote':'MIH invoice')+'.')}</div>`; return; }
+  el.innerHTML=`<div class="card"><table><thead><tr><th>${q?'Quote':'Invoice'}</th><th>Customer</th><th>Status</th><th>By</th><th style="text-align:right">Total</th><th></th></tr></thead><tbody>${list.map(i=>`
     <tr>
       <td><div class="t-name">${esc(i.number)}</div><div class="muted" style="font-size:11px">${fmtDate(i.date)}</div></td>
-      <td>${esc(custName(i.customerId))}${i.project?`<div class="muted" style="font-size:11.5px">${esc(i.project)}</div>`:''}</td>
+      <td>${esc(custName(i.customerId))}${(custById(i.customerId)||{}).phone?`<div class="muted" style="font-size:11.5px">${esc(custById(i.customerId).phone)}</div>`:''}${i.project?`<div class="muted" style="font-size:11.5px">${esc(i.project)}</div>`:''}</td>
       <td>${invBadge(i.status)}</td>
       <td>${ownerTag(i)}</td>
       <td style="text-align:right" class="t-name">${money(invTotal(i))}</td>
@@ -1785,7 +1853,7 @@ async function saveInvoice(id){
   if(!id && type==='quote' && obj.jobId){
     const lj=DB.jobs.find(x=>x.id===obj.jobId);
     if(lj && !lj.date && lj.stage==='lead'){
-      const upd=Object.assign({},lj,{stage:'quoted',followupDate:addDaysISO(3),followupDone:false},isNewLead(lj)?{lastChasedAt:new Date().toISOString()}:{});
+      const upd=Object.assign({},lj,{stage:'quoted',followupDate:addDaysISO(3),followupDone:false},isNewLead(lj)?Object.assign({lastChasedAt:new Date().toISOString()},claimLead(lj)):{});
       try{ await upsertJob(upd); Object.assign(lj,upd); }catch(e){ console.warn(e); }
     }
   }
@@ -2077,7 +2145,7 @@ function cocEmail(id){
         const to=(val('ce_to')||'').replace(/\s/g,'').trim();
         if(!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(to)) return toast('Enter a valid email address');
         if(to!==(c.email||'')){ c.email=to; try{ await upsertCust(c); }catch(e){ console.warn(e); } }
-        if(!GAuth.token) return toast('Connect Google first (Settings) to send email');
+        if(!(await haveGoogle())) return toast('Connect Google first (Settings) to send email');
         toast('Sending…');
         let pdf; try{ pdf=await invoicePdf(id,{html:cocDocHtml(id)}); }catch(e){ return toast('PDF failed: '+(e.message||'')); }
         const k=i.coc, s_=DB.settings;
@@ -2185,8 +2253,8 @@ async function gmailSend(to,subject,html,text,pdfB64,pdfName){
   }
   // normalise to strict CRLF line endings (Gmail requires this)
   mime=mime.replace(/\r\n/g,'\n').replace(/\r/g,'\n').replace(/\n/g,'\r\n');
-  const r=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{
-    method:'POST',headers:{'Authorization':'Bearer '+GAuth.token,'Content-Type':'application/json'},
+  const r=await gFetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{
+    method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({raw:b64url(mime)})});
   if(r.status===401){ GAuth.token=null; GAuth.connected=false; localStorage.removeItem('mih_gtok'); throw new Error('Google sign-in expired — sign out and back in, then try again'); }
   if(!r.ok){
@@ -2223,7 +2291,7 @@ async function doSendInvoice(invId){
   const to=(val('em_to')||'').replace(/[​-‍﻿ ]/g,'').trim();
   if(!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(to)){ toast('Enter a valid email address (e.g. name@gmail.com)'); return; }
   if(to!==(c.email||'')){ c.email=to; try{ await upsertCust(c); toast('Saved email to '+c.name+'’s profile'); }catch(e){ console.warn(e); } }
-  if(!GAuth.token){
+  if(!(await haveGoogle())){
     closeModal();
     if(confirm('Your Google session has expired. Reconnect now to send from the app?\n\n(Cancel to open your phone’s mail app instead — note: no PDF attachment that way.)')){ signIn(); }
     else { mailtoInvoice(i,c); }
@@ -2369,9 +2437,8 @@ async function reconnectCal(){ await signIn(); }
    ===================================================================== */
 const calBase=id=>'https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(id);
 async function gcal(url,opts){
-  if(!GAuth.token){ GAuth.needReconnect=true; throw new Error('Google calendar not connected'); }
-  opts=opts||{}; opts.headers=Object.assign({'Authorization':'Bearer '+GAuth.token,'Content-Type':'application/json'},opts.headers||{});
-  const r=await fetch(url,opts);
+  opts=opts||{}; opts.headers=Object.assign({'Content-Type':'application/json'},opts.headers||{});
+  const r=await gFetch(url,opts);
   if(r.status===401){ GAuth.token=null; GAuth.connected=false; GAuth.needReconnect=true; throw new Error('Google sign-in for calendar expired — click Connect Google again'); }
   if(!r.ok) throw new Error('Google API '+r.status+': '+(await r.text()).slice(0,160));
   return r.status===204?null:r.json();
@@ -2431,7 +2498,7 @@ async function pullFromGoogle(calId){
 let syncing=false;
 async function syncNow(){
   if(syncing) return;
-  if(!GAuth.connected||!GAuth.token){ toast('Reconnect Google for calendar access'); go('settings'); return; }
+  if(!(await haveGoogle())){ toast('Reconnect Google for calendar access'); go('settings'); return; }
   syncing=true; updateSyncStatus('Syncing…');
   // make sure we have a calendar; fetch the list and auto-pick if needed
   try{ if(!GAuth.calendars.length) await loadCalendars(); }
@@ -2808,8 +2875,8 @@ function exportExpenses(){
 const r2=n=>Math.round((Number(n)||0)*100)/100;
 function sheetId(){ const raw=(DB.settings.googleSheetId||'').trim(); const m=/\/d\/([a-zA-Z0-9-_]+)/.exec(raw); return (m?m[1]:raw)||DEFAULT_SHEET; }
 async function gsheet(path,method,body){
-  if(!GAuth.token) throw new Error('Google not connected — sign out and back in.');
-  const r=await fetch('https://sheets.googleapis.com/v4/spreadsheets/'+path,{method:method||'GET',headers:{'Authorization':'Bearer '+GAuth.token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(!(await haveGoogle())) throw new Error('Google not connected — sign out and back in.');
+  const r=await gFetch('https://sheets.googleapis.com/v4/spreadsheets/'+path,{method:method||'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
   if(r.status===401){ GAuth.token=null; GAuth.connected=false; localStorage.removeItem('mih_gtok'); throw new Error('Google sign-in expired — sign out and back in.'); }
   if(!r.ok){ const t=await r.text();
     if(r.status===403 && /disabled|has not been used|SERVICE_DISABLED/i.test(t)) throw new Error('Google Sheets API not enabled. Enable it in Google Cloud (APIs & Services → Library → Google Sheets API), then sign out/in.');
@@ -2868,7 +2935,7 @@ async function sheetsSync(){
   if(sheetSyncing) return;
   if(!DB.financialsReady){ toast('Set up financials first (financials-schema.sql)'); return; }
   const id=sheetId(); if(!id){ toast('Paste your Google Sheet link in Settings first'); go('settings'); return; }
-  if(!GAuth.token){ toast('Reconnect Google to sync the sheet'); go('settings'); return; }
+  if(!(await haveGoogle())){ toast('Reconnect Google to sync the sheet'); go('settings'); return; }
   sheetSyncing=true; updateSheetStatus('Syncing…');
   try{
     await ensureTabs(id,['Summary','Expenses','Shared','Invoices','Quotes','Loans']);
