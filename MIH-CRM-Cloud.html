@@ -397,7 +397,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.05-64';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.05-65';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -418,7 +418,7 @@ const DEFAULT_SETTINGS={
 const DEFAULT_SHEET='1ZHmpAxzOo2GPfGIzrReMztPKNP3MBYi23neekylLZjc';
 let sb=null, me=null;
 let DB={reminders:[],remindersReady:false,customers:[],jobs:[],invoices:[],expenses:[],loans:[],loanEntries:[],parts:[],members:[],settings:{...DEFAULT_SETTINGS},counters:{invoice:2,quote:0},financialsReady:false};
-const EXP_CATS=['Materials','Subcontractor','Fuel','Vehicle','Tools & Equipment','Subscriptions','Insurance','Phone & Internet','Marketing','Office','Bank/Fees','Other'];
+const EXP_CATS=['Materials','Stock (van)','Subcontractor','Fuel','Vehicle','Tools & Equipment','Subscriptions','Insurance','Phone & Internet','Marketing','Office','Bank/Fees','Other'];
 const GAuth={token:null,connected:false,calendars:[],needReconnect:false};
 
 /* ---------- helpers ---------- */
@@ -3283,15 +3283,16 @@ function weekBreakdownHtml(){
     return `<tr${needsJob?' style="background:#fffbeb"':''}>
       <td data-l="Date" style="white-space:nowrap">${fmtDate(e.date)}</td>
       <td data-l=""><div class="t-name" style="cursor:pointer" onclick="openExpense('${e.id}')">${esc(e.description||e.category)}</div><div class="muted" style="font-size:11px">${esc(e.category)}${e.paidFrom?' · '+esc(e.paidFrom):''}</div></td>
-      <td data-l="Job">${expJobSelect(e,lj,rows)}</td>
+      <td data-l="Job">${e.category===STOCK_CAT?`<button class="btn ghost sm" onclick="useStock('${e.id}')">📦 In stock — use on job</button>`:expJobSelect(e,lj,rows)}</td>
       <td data-l="Amount" class="r"><input type="number" step="0.01" inputmode="decimal" value="${e.amount}" style="width:100px;text-align:right" onchange="wkSetAmount('${e.id}',this.value)"></td>
-      <td data-l="" class="r" style="white-space:nowrap"><button class="btn line sm" onclick="splitExpense('${e.id}')">Split</button></td>
+      <td data-l="" class="r" style="white-space:nowrap"><button class="btn line sm" onclick="splitExpense('${e.id}')">Break up</button> <button class="btn line sm" title="Delete" style="color:var(--danger)" onclick="wkDelete('${e.id}')">🗑</button></td>
     </tr>`; }).join('');
   return `<div class="section-head"><h2>Week by job · ${fmtDate(from)} – ${fmtDate(to)}</h2>${nav}</div>
     ${jobsTable}
     <h3 style="margin:22px 0 4px;font-size:15px">Expenses this week <span class="muted" style="font-weight:500;font-size:12.5px">${exps.length} · ${money(exps.reduce((s,e)=>s+e.amount,0))}</span></h3>
-    <div class="hint" style="margin-bottom:8px">Pick the job each cost was for, fix an amount, or <b>Split</b> one bill (e.g. a Haymans run) across several jobs. Yellow = materials or labour not linked to a job yet. Changes save straight away.</div>
-    ${exps.length?`<div class="mkt-wrap"><table class="mkt wk"><thead><tr><th>Date</th><th>Expense</th><th>Job</th><th class="r">Amount</th><th></th></tr></thead><tbody>${expRows}</tbody></table></div>`:'<div class="muted">No expenses dated this week.</div>'}`;
+    <div class="hint" style="margin-bottom:8px">Pick the job each cost was for, fix an amount, or <b>Break up</b> a bill (e.g. a Haymans run) into items for different jobs or van stock. Yellow = materials or labour not linked to a job yet. Changes save straight away.</div>
+    ${exps.length?`<div class="mkt-wrap"><table class="mkt wk"><thead><tr><th>Date</th><th>Expense</th><th>Job</th><th class="r">Amount</th><th></th></tr></thead><tbody>${expRows}</tbody></table></div>`:'<div class="muted">No expenses dated this week.</div>'}
+    ${stockHtml()}`;
 }
 function wkRerender(){ const c=document.getElementById('wkCard'); if(c) c.innerHTML=weekBreakdownHtml(); else rerenderFin(); }
 function jobOptLabel(j){ const n=custName(j.customerId); return (j.date?fmtDate(j.date)+' · ':'')+(n!=='—'?n+' — ':'')+(j.title||''); }
@@ -3310,34 +3311,89 @@ async function wkSave(e,changes){
 function wkAddCost(jobId,invId){ const j=DB.jobs.find(x=>x.id===jobId); openExpense(null,jobId||'',j?'Materials — '+jobOptLabel(j):'',invId||''); }
 function wkSetJob(id,jobId){ const e=DB.expenses.find(x=>x.id===id); if(e) wkSave(e,{jobId,invoiceId:''}).then(()=>toast(jobId?'Cost linked to job':'Cost set to general')); }
 function wkSetAmount(id,v){ const e=DB.expenses.find(x=>x.id===id), a=Math.round((parseFloat(v)||0)*100)/100; if(e&&a!==e.amount) wkSave(e,{amount:a}).then(()=>toast('Amount updated')); }
-/* split one bill across jobs: each part becomes its own expense, the rest stays on the original */
+/* ---- break a bill into parts: each part goes to a job, to van stock, or stays general ---- */
+const STOCK_CAT='Stock (van)';
+function allocSelect(e,rows,id,cur){
+  return expJobSelect(e,cur||'',rows,id).replace('<option value="">— general / no job —</option>',
+    `<option value="">— general / no job —</option><option value="__stock" ${cur==='__stock'?'selected':''}>📦 Van stock (use on a job later)</option>`);
+}
 function splitExpense(id){
   const e=DB.expenses.find(x=>x.id===id); if(!e) return;
-  const from=weekStartISO(wkOffset), rows=weekJobRows(from,addDaysTo(from,6));
-  window._split={id,n:2,rows};
-  const line=splitLine;
-  modal('Split '+(e.description||e.category)+' · '+money(e.amount),`
-    <div class="hint" style="margin-bottom:10px">Give each job its share. Whatever is left stays on the original as a general cost.</div>
-    <div id="spLines">${line(0)}${line(1)}</div>
-    <button class="btn ghost sm" onclick="document.getElementById('spLines').insertAdjacentHTML('beforeend',splitLine(window._split.n++))">+ Another job</button>
+  const from=weekStartISO(wkOffset);
+  window._split={id,n:0,rows:weekJobRows(from,addDaysTo(from,6))};
+  modal('Break up '+(e.description||e.category)+' · '+money(e.amount),`
+    <div class="hint" style="margin-bottom:10px">List what was on the receipt. Send each part to a job, to <b>van stock</b>, or leave it general. Whatever isn't listed stays on the original bill.</div>
+    <div class="muted" style="display:grid;grid-template-columns:2fr 70px 100px 2fr;gap:6px;font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:4px"><span>Item</span><span>Qty</span><span>$ total</span><span>Goes to</span></div>
+    <div id="spLines"></div>
+    <button class="btn ghost sm" onclick="addSplitLine()">+ Add item</button>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px"><input type="checkbox" id="sp_parts" style="width:auto"> 💾 Save items with a qty to my parts price list</label>
     <div class="t-name" style="margin-top:10px" id="spLeft">Left on original: ${money(e.amount)}</div>`,
-    [{label:'Split',cls:'btn',act:()=>doSplit()}]);
+    [{label:'Save parts',cls:'btn',act:()=>doSplit()}],'wide');
+  addSplitLine(); addSplitLine();
 }
-function splitLine(k){ const e=DB.expenses.find(x=>x.id===window._split.id);
-  return `<div class="frow" style="margin-bottom:6px"><div class="field" style="flex:2">${expJobSelect(e,'',window._split.rows,'sp_j'+k)}</div><div class="field"><input type="number" step="0.01" inputmode="decimal" id="sp_a${k}" placeholder="$" oninput="splitLeft()"></div></div>`; }
-function splitParts(){ const p=[]; for(let k=0;k<window._split.n;k++){ const a=parseFloat(val('sp_a'+k))||0, j=val('sp_j'+k); if(a>0) p.push({a:Math.round(a*100)/100,j}); } return p; }
+function addSplitLine(){
+  const s=window._split, e=DB.expenses.find(x=>x.id===s.id), k=s.n++;
+  document.getElementById('spLines').insertAdjacentHTML('beforeend',`<div style="display:grid;grid-template-columns:2fr 70px 100px 2fr;gap:6px;margin-bottom:6px">
+    <input id="sp_d${k}" placeholder="e.g. 2.5mm TPS 100m">
+    <input id="sp_q${k}" type="number" step="0.01" inputmode="decimal" placeholder="qty">
+    <input id="sp_a${k}" type="number" step="0.01" inputmode="decimal" placeholder="$" oninput="splitLeft()">
+    ${allocSelect(e,s.rows,'sp_j'+k)}</div>`);
+}
+function splitParts(){ const p=[]; for(let k=0;k<window._split.n;k++){ const a=parseFloat(val('sp_a'+k))||0; if(a>0) p.push({a:Math.round(a*100)/100,j:val('sp_j'+k),d:val('sp_d'+k).trim(),q:parseFloat(val('sp_q'+k))||0}); } return p; }
 function splitLeft(){ const e=DB.expenses.find(x=>x.id===window._split.id); const left=e.amount-splitParts().reduce((s,p)=>s+p.a,0); const el=document.getElementById('spLeft'); if(el){ el.textContent='Left on original: '+money(left); el.style.color=left<-0.004?'var(--danger)':''; } }
 async function doSplit(){
-  const e=DB.expenses.find(x=>x.id===window._split.id), parts=splitParts(); if(!e||!parts.length) return toast('Enter an amount for at least one job');
-  const left=Math.round((e.amount-parts.reduce((s,p)=>s+p.a,0))*100)/100; if(left<0) return toast('Parts add up to more than the bill');
+  const e=DB.expenses.find(x=>x.id===window._split.id), parts=splitParts(); if(!e||!parts.length) return toast('Enter a $ amount for at least one item');
+  const left=Math.round((e.amount-parts.reduce((s,p)=>s+p.a,0))*100)/100; if(left<0) return toast('Items add up to more than the bill');
+  const savePrices=(document.getElementById('sp_parts')||{}).checked, shop=e.description||e.category;
+  closeModal(); toast('Saving…');
   try{
     let n=0;
     for(const p of parts){ n++;
-      const o={...e,id:uid(),amount:p.a,jobId:p.j,invoiceId:'',receiptPath:e.receiptPath,importRef:e.importRef?e.importRef+'-split'+n:'',description:(e.description||e.category)+' (split)'};
-      await upsertExp(o); DB.expenses.push(o); }
-    if(left>0){ e.amount=left; await upsertExp(e); } else { await sb.from('expenses').delete().eq('id',e.id); DB.expenses=DB.expenses.filter(x=>x.id!==e.id); }
-  }catch(err){ return toast('Split failed: '+err.message); }
-  closeModal(); viewFinancials(); toast('Bill split across '+parts.length+' job'+(parts.length>1?'s':''));
+      const stock=p.j==='__stock';
+      const desc=(p.d||'Part')+(p.q?' ×'+p.q:'')+' — '+shop;
+      const o={...e,id:uid(),amount:p.a,jobId:stock?'':p.j,invoiceId:'',category:stock?STOCK_CAT:e.category,description:desc,importRef:e.importRef?e.importRef+'-p'+Date.now().toString(36)+n:'',recurring:''};
+      await upsertExp(o); DB.expenses.push(o);
+      if(savePrices&&p.d&&p.q>0){ const unit=Math.round(p.a/p.q*100)/100, ex=DB.parts.find(x=>x.name.toLowerCase()===p.d.toLowerCase());
+        const part=ex?{...ex,price:unit}:{id:uid(),name:p.d,price:unit,unit:'',category:'Materials',notes:'From '+shop,ownerId:me.id,ownerName:me.name};
+        try{ await upsertPart(part); if(ex) Object.assign(ex,part); else DB.parts.push(part); }catch(_){} }
+    }
+    if(left>0){ e.amount=left; await upsertExp(e); } else { await delRow('expenses',e.id); DB.expenses=DB.expenses.filter(x=>x.id!==e.id); }
+  }catch(err){ viewFinancials(); return toast('Save failed part-way: '+err.message); }
+  viewFinancials(); toast('Bill broken into '+parts.length+' part'+(parts.length>1?'s':''));
+}
+async function wkDelete(id){
+  const e=DB.expenses.find(x=>x.id===id); if(!e) return;
+  if(!confirm('Delete “'+(e.description||e.category)+'” '+money(e.amount)+'? This can\'t be undone.')) return;
+  try{ await delRow('expenses',id); }catch(err){ return toast('Delete failed: '+err.message); }
+  DB.expenses=DB.expenses.filter(x=>x.id!==id); viewFinancials(); toast('Expense deleted');
+}
+/* ---- van stock: parts bought ahead, moved onto a job when used ---- */
+function stockItems(){ return DB.expenses.filter(e=>e.category===STOCK_CAT&&e.amount>0.004).sort((a,b)=>(b.date||'').localeCompare(a.date||'')); }
+function stockHtml(){
+  const list=stockItems(); if(!list.length) return '';
+  return `<h3 style="margin:22px 0 4px;font-size:15px">📦 Van stock <span class="muted" style="font-weight:500;font-size:12.5px">${list.length} items · ${money(list.reduce((s,e)=>s+e.amount,0))}</span></h3>
+    <div class="hint" style="margin-bottom:8px">Parts bought for stock. When you use some on a job, tap <b>Use on job</b> and that cost moves onto the job.</div>
+    <div class="mkt-wrap"><table class="mkt wk"><thead><tr><th>Bought</th><th>Item</th><th class="r">Value left</th><th></th></tr></thead><tbody>
+    ${list.map(e=>`<tr><td data-l="Bought">${fmtDate(e.date)}</td><td data-l=""><div class="t-name">${esc(e.description)}</div></td><td data-l="Value left" class="r">${money(e.amount)}</td>
+      <td data-l="" class="r" style="white-space:nowrap"><button class="btn ghost sm" onclick="useStock('${e.id}')">Use on job</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+function useStock(id){
+  const e=DB.expenses.find(x=>x.id===id); if(!e) return;
+  const recent={...e,date:todayISO()};
+  modal('Use stock on a job',`<div class="hint" style="margin-bottom:10px">${esc(e.description)} · ${money(e.amount)} left</div>
+    <div class="frow"><div class="field full"><label>Job</label>${expJobSelect(recent,'',[],'us_j')}</div>
+    <div class="field"><label>Cost used ($)</label><input id="us_a" type="number" step="0.01" inputmode="decimal" value="${e.amount}"></div></div>`,
+    [{label:'Move to job',cls:'btn',act:async()=>{
+      const j=val('us_j'), a=Math.round((parseFloat(val('us_a'))||0)*100)/100;
+      if(!j) return toast('Pick a job'); if(!(a>0)||a>e.amount+0.004) return toast('Enter an amount up to '+money(e.amount));
+      closeModal();
+      const o={...e,id:uid(),amount:a,jobId:j,invoiceId:'',category:'Materials',description:e.description.replace(/ — /,' (from stock) — '),importRef:'',recurring:''};
+      try{ await upsertExp(o); DB.expenses.push(o);
+        const rest=Math.round((e.amount-a)*100)/100;
+        if(rest>0.004){ e.amount=rest; await upsertExp(e); } else { await delRow('expenses',e.id); DB.expenses=DB.expenses.filter(x=>x.id!==e.id); }
+      }catch(err){ viewFinancials(); return toast('Save failed: '+err.message); }
+      viewFinancials(); toast('Moved '+money(a)+' to the job'); }}]);
 }
 function openJobCosts(jobId,invIdsCsv){
   const ids=(invIdsCsv||'').split(',').filter(Boolean), list=costsFor(jobId,ids);
@@ -3498,7 +3554,9 @@ function modal(title,body,actions,wideCls){
         <div class="modal-body">${body}</div>
         <div class="modal-foot">${acts.map((a,i)=>`<button class="btn ${a.cls==='danger'?'danger':a.cls==='line'?'line':a.cls==='btn'?'':'ghost'}" data-i="${i}">${esc(a.label)}</button>`).join('')}</div>
       </div></div>`;
-  const btns=document.querySelectorAll('.modal-foot button'); acts.forEach((a,i)=>{ btns[i].onclick=a.act; });
+  const btns=document.querySelectorAll('.modal-foot button');
+  acts.forEach((a,i)=>{ const b=btns[i]; b.onclick=async ev=>{ if(b.dataset.busy) return; b.dataset.busy='1'; b.disabled=true;   // one click = one save
+    try{ await a.act(ev); } finally{ if(b.isConnected){ b.disabled=false; delete b.dataset.busy; } } }; });
 }
 function closeModal(){ document.getElementById('modalRoot').innerHTML=''; }
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeModal(); });
