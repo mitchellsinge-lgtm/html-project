@@ -399,7 +399,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.05-68';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.05-69';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -641,6 +641,7 @@ async function loadFinancials(){
     const [ex,ln,le]=await Promise.all([sb.from('expenses').select('*'),sb.from('loans').select('*'),sb.from('loan_entries').select('*')]);
     if(ex.error) return; // financials tables not created yet
     DB.expenses=(ex.data||[]).map(rowToExp);
+    loadInbox().then(()=>autoMatchReceipts()).then(()=>{ if(['dashboard','financials'].includes(currentView)) render(); });
     DB.loans=(ln.error?[]:(ln.data||[])).map(rowToLoan);
     DB.loanEntries=(le.error?[]:(le.data||[])).map(rowToLE);
     DB.financialsReady=true;
@@ -748,7 +749,7 @@ function viewDashboard(){
   const outstanding=unpaid.reduce((s,i)=>s+invTotal(i),0);
   const collected=invs.filter(i=>i.status==='paid').reduce((s,i)=>s+invTotal(i),0);
   document.getElementById('content').innerHTML=`
-  ${leadBannerHtml()}
+  ${receiptCardHtml()}
   <div class="grid stat-grid" style="margin-bottom:22px">
     ${stat('Open leads',openLeads().length,dueLeads().length?dueLeads().length+' to chase now':'all up to date','☎')}
     ${stat('Upcoming jobs',upcoming.length,'scheduled ahead','▤')}
@@ -1113,6 +1114,117 @@ function updateLeadBadge(){
     else if(s) s.remove();
   });
 }
+/* =====================================================================
+   RECEIPT INBOX — snap receipts any time; they're matched to expenses later
+   Photos live in the 'receipts' bucket under inbox/  (name = date_amount_id.jpg)
+   ===================================================================== */
+DB.inbox=[];
+function inboxMeta(name){ const m=/^(\d{4}-\d{2}-\d{2})_([\d.]+|x)_/.exec(name)||[]; return {date:m[1]||'',amount:m[2]&&m[2]!=='x'?Number(m[2]):null}; }
+async function loadInbox(){
+  try{ const {data,error}=await sb.storage.from('receipts').list('inbox',{limit:500,sortBy:{column:'name',order:'desc'}});
+    if(error) return;
+    const used=new Set(DB.expenses.map(e=>e.receiptPath).filter(Boolean));
+    DB.inbox=(data||[]).filter(f=>f.name&&!f.name.startsWith('.')).map(f=>({path:'inbox/'+f.name,name:f.name,...inboxMeta(f.name)})).filter(f=>!used.has(f.path));
+  }catch(e){}
+}
+function receiptCardHtml(){
+  const n=DB.inbox.length;
+  return `<div class="card pad rcpt-card" style="margin-bottom:18px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div><div class="t-name" style="font-size:16px">🧾 Upload receipt</div>
+        <div class="muted" style="font-size:12.5px;margin-top:2px">${n?`<a href="#" onclick="go('financials');return false">${n} receipt${n>1?'s':''} waiting to be matched</a> — matched to expenses in Financials`:'Snap it now — it gets matched to the expense when the bank transactions come in.'}</div></div>
+      <div style="display:flex;gap:8px">
+        <label class="btn" style="cursor:pointer">📷 Take photo<input type="file" accept="image/*" capture="environment" hidden onchange="inboxUpload(this.files);this.value=''"></label>
+        <label class="btn line" style="cursor:pointer">🖼 Gallery<input type="file" accept="image/*,application/pdf" multiple hidden onchange="inboxUpload(this.files);this.value=''"></label>
+      </div></div></div>`;
+}
+// shrink phone photos (often 3–6 MB) to a sharp ~300 KB JPEG before upload
+function shrinkImage(file,max=1800){
+  return new Promise(res=>{
+    if(!/^image\//.test(file.type)||/gif|svg/.test(file.type)) return res(file);
+    const img=new Image(), url=URL.createObjectURL(file);
+    img.onload=()=>{ const k=Math.min(1,max/Math.max(img.width,img.height)), c=document.createElement('canvas');
+      c.width=Math.round(img.width*k); c.height=Math.round(img.height*k); c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      URL.revokeObjectURL(url); c.toBlob(b=>res(b&&b.size<file.size?b:file),'image/jpeg',0.82); };
+    img.onerror=()=>{ URL.revokeObjectURL(url); res(file); }; img.src=url;
+  });
+}
+async function inboxUpload(files){
+  files=[...(files||[])]; if(!files.length) return;
+  toast('Uploading '+files.length+' receipt'+(files.length>1?'s':'')+'…');
+  const done=[];
+  for(const f of files){
+    try{ const blob=await shrinkImage(f), pdf=/pdf/.test(f.type);
+      const path='inbox/'+todayISO()+'_x_'+uid().slice(0,12)+(pdf?'.pdf':'.jpg');
+      const {error}=await sb.storage.from('receipts').upload(path,blob,{upsert:false,contentType:pdf?'application/pdf':'image/jpeg'});
+      if(error) throw error; done.push(path);
+    }catch(e){ toast('Upload failed: '+e.message); }
+  }
+  if(!done.length) return;
+  await loadInbox();
+  if(done.length===1) askReceiptAmount(done[0]); else { await autoMatchReceipts(); render(); toast(done.length+' receipts saved'); }
+}
+// optional: the total on the receipt lets it match itself to the bank transaction
+function askReceiptAmount(path){
+  modal('Receipt saved ✓',`<div class="hint" style="margin-bottom:10px">Add the total and it'll match itself to the expense when the bank transaction comes in. Skip if you're busy — you can match it later.</div>
+    <div class="frow"><div class="field"><label>Total on receipt ($)</label><input id="ra_amt" type="number" step="0.01" inputmode="decimal" autofocus></div>
+    <div class="field"><label>Date on receipt</label><input id="ra_date" type="date" value="${todayISO()}"></div></div>`,
+    [{label:'Skip',cls:'line',act:async()=>{ closeModal(); await autoMatchReceipts(); render(); }},
+     {label:'Save',cls:'btn',act:async()=>{ const a=parseFloat(val('ra_amt')), d=val('ra_date')||todayISO(); closeModal();
+        if(a>0||d!==todayISO()) await renameInbox(path,d,a>0?a:null);
+        const n=await autoMatchReceipts(); render(); toast(n?'Receipt matched to its expense ✓':'Receipt saved — it will match when the transaction comes in'); }}]);
+}
+async function renameInbox(path,date,amount){
+  const name=path.split('/').pop(), id=name.replace(/^\d{4}-\d{2}-\d{2}_[\d.x]+_/,'');
+  const to='inbox/'+date+'_'+(amount?amount.toFixed(2):'x')+'_'+id;
+  if(to===path) return path;
+  const {error}=await sb.storage.from('receipts').move(path,to); if(error){ toast('Could not save details: '+error.message); return path; }
+  const it=DB.inbox.find(x=>x.path===path); if(it) Object.assign(it,{path:to,name:to.slice(6),...inboxMeta(to.slice(6))});
+  return to;
+}
+function receiptCandidates(it){
+  const d0=it.date?new Date(it.date):new Date();
+  return DB.expenses.filter(e=>!e.receiptPath&&e.date&&e.amount>0&&!(receiptItems(e).length&&e.amount<0.005)&&!(e.importRef&&ITEM_RX.test(e.importRef)))
+    .map(e=>({e,days:(new Date(e.date)-d0)/864e5})).filter(x=>x.days>=-3&&x.days<=10)
+    .sort((a,b)=>(it.amount!=null?(Math.abs(a.e.amount-it.amount)-Math.abs(b.e.amount-it.amount)):0)||Math.abs(a.days)-Math.abs(b.days)).map(x=>x.e);
+}
+// receipts with a total: attach to the one expense with that amount within a few days of the receipt
+async function autoMatchReceipts(){
+  let n=0;
+  for(const it of [...DB.inbox]){ if(it.amount==null) continue;
+    const hits=receiptCandidates(it).filter(e=>Math.abs(e.amount-it.amount)<0.01);
+    if(hits.length===1){ try{ await attachReceipt(hits[0].id,it.path,true); n++; }catch(e){} } }
+  return n;
+}
+async function attachReceipt(expId,path,quiet){
+  const e=DB.expenses.find(x=>x.id===expId); if(!e) return;
+  e.receiptPath=path; await upsertExp(e); DB.inbox=DB.inbox.filter(x=>x.path!==path);
+  if(!quiet){ toast('Receipt attached to '+(e.description||e.category)); rerenderFin(); }
+}
+async function deleteInbox(path){
+  if(!confirm('Delete this receipt photo?')) return;
+  const {error}=await sb.storage.from('receipts').remove([path]); if(error) return toast('Delete failed: '+error.message);
+  DB.inbox=DB.inbox.filter(x=>x.path!==path); rerenderFin();
+}
+// Financials: photos waiting for an expense, each with the likeliest matches first
+function inboxMatchHtml(){
+  if(!DB.inbox.length) return '';
+  setTimeout(async()=>{ for(const it of DB.inbox){ const im=document.getElementById('ib_'+it.name.replace(/\W/g,'')); if(im&&!im.src){ const u=await receiptUrl(it.path); if(u&&!/\.pdf$/.test(it.path)) im.src=u; else if(u){ im.replaceWith(Object.assign(document.createElement('a'),{href:u,target:'_blank',textContent:'📄 PDF'})); } } } },0);
+  return `<div class="card pad" style="margin-bottom:18px"><div class="section-head"><h2>🧾 Receipts to match · ${DB.inbox.length}</h2>
+      <div style="display:flex;gap:6px"><button class="btn line sm" onclick="autoMatchReceipts().then(n=>{toast(n?n+' matched':'No exact matches yet');rerenderFin();})">Auto-match</button>
+      <label class="btn sm" style="cursor:pointer">+ Add<input type="file" accept="image/*,application/pdf" multiple hidden onchange="inboxUpload(this.files);this.value=''"></label></div></div>
+    <div class="hint" style="margin-bottom:10px">Pick the expense each receipt belongs to. Closest date and amount are listed first. Tap a photo to see it full size.</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px">
+    ${DB.inbox.map(it=>{ const c=receiptCandidates(it).slice(0,25);
+      return `<div style="border:1px solid var(--line);border-radius:12px;padding:10px">
+        <img id="ib_${it.name.replace(/\W/g,'')}" alt="receipt" style="width:100%;height:150px;object-fit:cover;border-radius:8px;background:#f3f1f8;cursor:pointer" onclick="viewReceipt('${it.path}')">
+        <div class="muted" style="font-size:11.5px;margin:6px 0">${it.date?fmtDate(it.date):''}${it.amount!=null?' · '+money(it.amount):''}</div>
+        <select onchange="if(this.value)attachReceipt(this.value,'${it.path}')" style="width:100%"><option value="">— attach to expense… —</option>
+          ${c.map(e=>`<option value="${e.id}">${fmtDate(e.date)} · ${money(e.amount)} · ${esc((e.description||e.category).slice(0,34))}</option>`).join('')}</select>
+        <button class="btn line sm" style="margin-top:6px;color:var(--danger)" onclick="deleteInbox('${it.path}')">🗑 Delete</button></div>`; }).join('')}
+    </div></div>`;
+}
+
 function leadBannerHtml(){
   const d=dueLeads(); if(!d.length) return '';
   const names=d.slice(0,3).map(j=>esc(leadName(j))).join(', ')+(d.length>3?' +'+(d.length-3)+' more':'');
@@ -3625,6 +3737,7 @@ function viewFinancials(){
   const owedTxt=Object.entries(pt.owedBy).map(([w,v])=>esc(w)+' '+money(v)).join(' · ')||'nothing owed back';
   c.innerHTML=`
    ${weeklyTargetsHtml()}
+   ${inboxMatchHtml()}
    <div class="card pad" id="wkCard" style="margin-bottom:18px">${weekBreakdownHtml()}</div>
    <div class="grid stat-grid" style="margin-bottom:22px">
      ${stat('Revenue (paid)',money(paidRev),'invoices marked paid','＄')}
