@@ -394,7 +394,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.05-59';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.05-61';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -793,13 +793,16 @@ const AD_GST=1.1;   // Meta & Google add 10% GST to Australian ad bills; the CRM
 // starts with your current Meta TV campaign until you save your own list
 const NOT_REFERRAL='-referral, -repeat';   // word-of-mouth leads never count against an ad
 const DEFAULT_CAMPAIGNS=[
+  // Google search campaigns that weren't tied to one service: any lead that came from Google while they ran
+  {id:'google-general',name:'Google search — general + suburbs',serviceWords:'',sourceWords:'google',adWords:'sme, springfield lakes, greenslopes',expenseWords:'',start:'2026-06-16',end:'2026-08-24'},
+  {id:'starlink',name:'Starlink installation',serviceWords:'starlink, satellite',sourceWords:NOT_REFERRAL,adWords:'starlink',expenseWords:'',start:'2026-06-09',end:''},
   {id:'floating-cabinet',name:'Floating cabinet + TV mount',serviceWords:'cabinet, floating',sourceWords:NOT_REFERRAL,adWords:'floating',expenseWords:'',start:'2026-11-26',end:''},
   {id:'meta-tv',name:'TV wall mounting',serviceWords:'tv, wall mount, mounting',sourceWords:NOT_REFERRAL,adWords:'tv, wall mount, -floating, -reception, -issues with your tv',expenseWords:'facebk, facebook, meta',start:'2025-07-16',end:''},
   {id:'ev-solar',name:'EV + Solar',serviceWords:'solar',sourceWords:NOT_REFERRAL,adWords:'solar',expenseWords:'',start:'2026-11-05',end:''},
   {id:'ev',name:'EV chargers',serviceWords:'ev, charger',sourceWords:NOT_REFERRAL,adWords:'ev, charger, -solar',expenseWords:'',start:'2026-07-19',end:''},
   {id:'cctv',name:'CCTV + Alarm',serviceWords:'cctv, security, alarm, camera',sourceWords:NOT_REFERRAL,adWords:'cctv, security, alarm',expenseWords:'',start:'2026-09-02',end:''},
   {id:'wifi',name:'Wi-Fi & networking',serviceWords:'wi-fi, wifi, network',sourceWords:NOT_REFERRAL,adWords:'wifi, wi-fi',expenseWords:'',start:'2026-10-16',end:''},
-  {id:'tv-reception',name:'TV reception / antenna',serviceWords:'antenna, reception, starlink',sourceWords:NOT_REFERRAL,adWords:'reception, issues with your tv, starlink',expenseWords:'',start:'2025-07-16',end:''},
+  {id:'tv-reception',name:'TV reception / antenna',serviceWords:'antenna, reception',sourceWords:NOT_REFERRAL,adWords:'reception, issues with your tv',expenseWords:'',start:'2025-07-16',end:''},
   {id:'awareness',name:'Brand awareness (video)',serviceWords:'',sourceWords:'',adWords:'awareness',expenseWords:'',start:'2026-07-24',end:'',noLeads:true},
 ];
 function campaigns(){   // your saved list + any built-in campaign you haven't deleted
@@ -848,7 +851,7 @@ function unlinkedInvoiceMap(){
 }
 function mktRows(){
   const from=mktFrom(), un=unlinkedInvoiceMap();
-  const enquiries=DB.jobs.filter(j=>j.createdAt&&(j.leadSource||j.stage)&&(!from||j.createdAt.slice(0,10)>=from));
+  const enquiries=DB.jobs.filter(j=>j.createdAt&&(j.leadSource||['lead','quoted','lost'].includes(j.stage)||j.chaseCount>0)&&(!from||j.createdAt.slice(0,10)>=from));   // real enquiries only, not jobs booked straight into the calendar
   const blank=(name,extra)=>Object.assign({name,spend:0,leads:0,quoted:0,won:0,rev:0,costs:0},extra||{});
   const rows=campaigns().map(c=>blank(c.name,{c}));
   const organic={};
