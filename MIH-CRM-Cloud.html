@@ -313,6 +313,11 @@ table.inv-items td{padding:9px 12px;border-bottom:1px solid #eee;font-size:12px}
 }
 .mkt-wrap{overflow-x:auto}
 table.mkt{min-width:980px}
+table.mkt.wk{min-width:720px}
+table.mkt.wk td{vertical-align:middle}
+table.mkt.wk tr.rc-item td{background:#faf9fd;border-top:0}
+table.mkt.wk tr.rc-item td:nth-child(2){padding-left:26px}
+table.mkt.wk select,table.mkt.wk input{padding:6px 8px;font-size:13px}
 table.mkt th,table.mkt td{white-space:nowrap}
 table.mkt .r{text-align:right}
 table.mkt tr.organic td{color:var(--muted)}
@@ -394,7 +399,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.05-63';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.05-70';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -415,7 +420,7 @@ const DEFAULT_SETTINGS={
 const DEFAULT_SHEET='1ZHmpAxzOo2GPfGIzrReMztPKNP3MBYi23neekylLZjc';
 let sb=null, me=null;
 let DB={reminders:[],remindersReady:false,customers:[],jobs:[],invoices:[],expenses:[],loans:[],loanEntries:[],parts:[],members:[],settings:{...DEFAULT_SETTINGS},counters:{invoice:2,quote:0},financialsReady:false};
-const EXP_CATS=['Materials','Subcontractor','Fuel','Vehicle','Tools & Equipment','Subscriptions','Insurance','Phone & Internet','Marketing','Office','Bank/Fees','Other'];
+const EXP_CATS=['Materials','Stock (van)','Subcontractor','Fuel','Vehicle','Tools & Equipment','Subscriptions','Insurance','Phone & Internet','Marketing','Office','Bank/Fees','Other'];
 const GAuth={token:null,connected:false,calendars:[],needReconnect:false};
 
 /* ---------- helpers ---------- */
@@ -636,6 +641,7 @@ async function loadFinancials(){
     const [ex,ln,le]=await Promise.all([sb.from('expenses').select('*'),sb.from('loans').select('*'),sb.from('loan_entries').select('*')]);
     if(ex.error) return; // financials tables not created yet
     DB.expenses=(ex.data||[]).map(rowToExp);
+    loadInbox().then(()=>autoMatchReceipts()).then(()=>{ if(['dashboard','financials'].includes(currentView)) render(); });
     DB.loans=(ln.error?[]:(ln.data||[])).map(rowToLoan);
     DB.loanEntries=(le.error?[]:(le.data||[])).map(rowToLE);
     DB.financialsReady=true;
@@ -743,7 +749,7 @@ function viewDashboard(){
   const outstanding=unpaid.reduce((s,i)=>s+invTotal(i),0);
   const collected=invs.filter(i=>i.status==='paid').reduce((s,i)=>s+invTotal(i),0);
   document.getElementById('content').innerHTML=`
-  ${leadBannerHtml()}
+  ${receiptCardHtml()}
   <div class="grid stat-grid" style="margin-bottom:22px">
     ${stat('Open leads',openLeads().length,dueLeads().length?dueLeads().length+' to chase now':'all up to date','☎')}
     ${stat('Upcoming jobs',upcoming.length,'scheduled ahead','▤')}
@@ -1108,6 +1114,128 @@ function updateLeadBadge(){
     else if(s) s.remove();
   });
 }
+/* =====================================================================
+   RECEIPT INBOX — snap receipts any time; they're matched to expenses later
+   Photos live in the 'receipts' bucket under inbox/  (name = date_amount_id.jpg)
+   ===================================================================== */
+DB.inbox=[];
+function inboxMeta(name){ const m=/^(\d{4}-\d{2}-\d{2})_([\d.]+|x)_/.exec(name)||[]; return {date:m[1]||'',amount:m[2]&&m[2]!=='x'?Number(m[2]):null}; }
+async function loadInbox(){
+  try{ const {data,error}=await sb.storage.from('receipts').list('inbox',{limit:500,sortBy:{column:'name',order:'desc'}});
+    if(error) return;
+    const used=new Set(DB.expenses.map(e=>e.receiptPath).filter(Boolean));
+    DB.inbox=(data||[]).filter(f=>f.name&&!f.name.startsWith('.')).map(f=>({path:'inbox/'+f.name,name:f.name,...inboxMeta(f.name)})).filter(f=>!used.has(f.path));
+  }catch(e){}
+}
+// date field: calendar picker (defaults to today) + one-tap Today / Yesterday
+function datePickHtml(id,value){
+  const v=value||todayISO(), t=todayISO(), y=addDaysTo(t,-1);
+  const chip=(d,l)=>`<button type="button" class="btn ${v===d?'':'line'} sm" data-d="${d}" onclick="setDatePick('${id}','${d}')">${l}</button>`;
+  return `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input type="date" id="${id}" value="${esc(v)}" style="flex:1;min-width:140px" oninput="setDatePick('${id}',this.value,true)">
+    <span id="${id}_chips" style="display:flex;gap:6px">${chip(t,'Today')}${chip(y,'Yesterday')}</span></div>`;
+}
+function setDatePick(id,d,fromInput){
+  const el=document.getElementById(id); if(el&&!fromInput) el.value=d;
+  document.querySelectorAll('#'+id+'_chips button').forEach(b=>b.className='btn '+(b.dataset.d===d?'':'line ')+'sm');
+}
+function receiptCardHtml(){
+  const n=DB.inbox.length;
+  return `<div class="card pad rcpt-card" style="margin-bottom:18px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div><div class="t-name" style="font-size:16px">🧾 Upload receipt</div>
+        <div class="muted" style="font-size:12.5px;margin-top:2px">${n?`<a href="#" onclick="go('financials');return false">${n} receipt${n>1?'s':''} waiting to be matched</a> — matched to expenses in Financials`:'Snap it now — it gets matched to the expense when the bank transactions come in.'}</div></div>
+      <div style="display:flex;gap:8px">
+        <label class="btn" style="cursor:pointer">📷 Take photo<input type="file" accept="image/*" capture="environment" hidden onchange="inboxUpload(this.files);this.value=''"></label>
+        <label class="btn line" style="cursor:pointer">🖼 Gallery<input type="file" accept="image/*,application/pdf" multiple hidden onchange="inboxUpload(this.files);this.value=''"></label>
+      </div></div></div>`;
+}
+// shrink phone photos (often 3–6 MB) to a sharp ~300 KB JPEG before upload
+function shrinkImage(file,max=1800){
+  return new Promise(res=>{
+    if(!/^image\//.test(file.type)||/gif|svg/.test(file.type)) return res(file);
+    const img=new Image(), url=URL.createObjectURL(file);
+    img.onload=()=>{ const k=Math.min(1,max/Math.max(img.width,img.height)), c=document.createElement('canvas');
+      c.width=Math.round(img.width*k); c.height=Math.round(img.height*k); c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      URL.revokeObjectURL(url); c.toBlob(b=>res(b&&b.size<file.size?b:file),'image/jpeg',0.82); };
+    img.onerror=()=>{ URL.revokeObjectURL(url); res(file); }; img.src=url;
+  });
+}
+async function inboxUpload(files){
+  files=[...(files||[])]; if(!files.length) return;
+  toast('Uploading '+files.length+' receipt'+(files.length>1?'s':'')+'…');
+  const done=[];
+  for(const f of files){
+    try{ const blob=await shrinkImage(f), pdf=/pdf/.test(f.type);
+      const path='inbox/'+todayISO()+'_x_'+uid().slice(0,12)+(pdf?'.pdf':'.jpg');
+      const {error}=await sb.storage.from('receipts').upload(path,blob,{upsert:false,contentType:pdf?'application/pdf':'image/jpeg'});
+      if(error) throw error; done.push(path);
+    }catch(e){ toast('Upload failed: '+e.message); }
+  }
+  if(!done.length) return;
+  await loadInbox();
+  if(done.length===1) askReceiptAmount(done[0]); else { await autoMatchReceipts(); render(); toast(done.length+' receipts saved'); }
+}
+// optional: the total on the receipt lets it match itself to the bank transaction
+function askReceiptAmount(path){
+  modal('Receipt saved ✓',`<div class="hint" style="margin-bottom:10px">Add the total and it'll match itself to the expense when the bank transaction comes in. Skip if you're busy — you can match it later.</div>
+    <div class="frow"><div class="field"><label>Total on receipt ($)</label><input id="ra_amt" type="number" step="0.01" inputmode="decimal" autofocus></div>
+    <div class="field"><label>Date on receipt</label>${datePickHtml('ra_date',todayISO())}</div></div>`,
+    [{label:'Skip',cls:'line',act:async()=>{ closeModal(); await autoMatchReceipts(); render(); }},
+     {label:'Save',cls:'btn',act:async()=>{ const a=parseFloat(val('ra_amt')), d=val('ra_date')||todayISO(); closeModal();
+        if(a>0||d!==todayISO()) await renameInbox(path,d,a>0?a:null);
+        const n=await autoMatchReceipts(); render(); toast(n?'Receipt matched to its expense ✓':'Receipt saved — it will match when the transaction comes in'); }}]);
+}
+async function renameInbox(path,date,amount){
+  const name=path.split('/').pop(), id=name.replace(/^\d{4}-\d{2}-\d{2}_[\d.x]+_/,'');
+  const to='inbox/'+date+'_'+(amount?amount.toFixed(2):'x')+'_'+id;
+  if(to===path) return path;
+  const {error}=await sb.storage.from('receipts').move(path,to); if(error){ toast('Could not save details: '+error.message); return path; }
+  const it=DB.inbox.find(x=>x.path===path); if(it) Object.assign(it,{path:to,name:to.slice(6),...inboxMeta(to.slice(6))});
+  return to;
+}
+function receiptCandidates(it){
+  const d0=it.date?new Date(it.date):new Date();
+  return DB.expenses.filter(e=>!e.receiptPath&&e.date&&e.amount>0&&!(receiptItems(e).length&&e.amount<0.005)&&!(e.importRef&&ITEM_RX.test(e.importRef)))
+    .map(e=>({e,days:(new Date(e.date)-d0)/864e5})).filter(x=>x.days>=-3&&x.days<=10)
+    .sort((a,b)=>(it.amount!=null?(Math.abs(a.e.amount-it.amount)-Math.abs(b.e.amount-it.amount)):0)||Math.abs(a.days)-Math.abs(b.days)).map(x=>x.e);
+}
+// receipts with a total: attach to the one expense with that amount within a few days of the receipt
+async function autoMatchReceipts(){
+  let n=0;
+  for(const it of [...DB.inbox]){ if(it.amount==null) continue;
+    const hits=receiptCandidates(it).filter(e=>Math.abs(e.amount-it.amount)<0.01);
+    if(hits.length===1){ try{ await attachReceipt(hits[0].id,it.path,true); n++; }catch(e){} } }
+  return n;
+}
+async function attachReceipt(expId,path,quiet){
+  const e=DB.expenses.find(x=>x.id===expId); if(!e) return;
+  e.receiptPath=path; await upsertExp(e); DB.inbox=DB.inbox.filter(x=>x.path!==path);
+  if(!quiet){ toast('Receipt attached to '+(e.description||e.category)); rerenderFin(); }
+}
+async function deleteInbox(path){
+  if(!confirm('Delete this receipt photo?')) return;
+  const {error}=await sb.storage.from('receipts').remove([path]); if(error) return toast('Delete failed: '+error.message);
+  DB.inbox=DB.inbox.filter(x=>x.path!==path); rerenderFin();
+}
+// Financials: photos waiting for an expense, each with the likeliest matches first
+function inboxMatchHtml(){
+  if(!DB.inbox.length) return '';
+  setTimeout(async()=>{ for(const it of DB.inbox){ const im=document.getElementById('ib_'+it.name.replace(/\W/g,'')); if(im&&!im.src){ const u=await receiptUrl(it.path); if(u&&!/\.pdf$/.test(it.path)) im.src=u; else if(u){ im.replaceWith(Object.assign(document.createElement('a'),{href:u,target:'_blank',textContent:'📄 PDF'})); } } } },0);
+  return `<div class="card pad" style="margin-bottom:18px"><div class="section-head"><h2>🧾 Receipts to match · ${DB.inbox.length}</h2>
+      <div style="display:flex;gap:6px"><button class="btn line sm" onclick="autoMatchReceipts().then(n=>{toast(n?n+' matched':'No exact matches yet');rerenderFin();})">Auto-match</button>
+      <label class="btn sm" style="cursor:pointer">+ Add<input type="file" accept="image/*,application/pdf" multiple hidden onchange="inboxUpload(this.files);this.value=''"></label></div></div>
+    <div class="hint" style="margin-bottom:10px">Pick the expense each receipt belongs to. Closest date and amount are listed first. Tap a photo to see it full size.</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px">
+    ${DB.inbox.map(it=>{ const c=receiptCandidates(it).slice(0,25);
+      return `<div style="border:1px solid var(--line);border-radius:12px;padding:10px">
+        <img id="ib_${it.name.replace(/\W/g,'')}" alt="receipt" style="width:100%;height:150px;object-fit:cover;border-radius:8px;background:#f3f1f8;cursor:pointer" onclick="viewReceipt('${it.path}')">
+        <div class="muted" style="font-size:11.5px;margin:6px 0">${it.date?fmtDate(it.date):''}${it.amount!=null?' · '+money(it.amount):''}</div>
+        <select onchange="if(this.value)attachReceipt(this.value,'${it.path}')" style="width:100%"><option value="">— attach to expense… —</option>
+          ${c.map(e=>`<option value="${e.id}">${fmtDate(e.date)} · ${money(e.amount)} · ${esc((e.description||e.category).slice(0,34))}</option>`).join('')}</select>
+        <button class="btn line sm" style="margin-top:6px;color:var(--danger)" onclick="deleteInbox('${it.path}')">🗑 Delete</button></div>`; }).join('')}
+    </div></div>`;
+}
+
 function leadBannerHtml(){
   const d=dueLeads(); if(!d.length) return '';
   const names=d.slice(0,3).map(j=>esc(leadName(j))).join(', ')+(d.length>3?' +'+(d.length-3)+' more':'');
@@ -2756,7 +2884,7 @@ function openExpense(id,presetJobId,presetDesc,presetInvoiceId){
       </div>
     </div>
     <div class="frow">
-      <div class="field"><label>Date</label><input type="date" id="e_date" value="${esc(e.date)}"></div>
+      <div class="field"><label>Date</label>${datePickHtml('e_date',e.date)}</div>
       <div class="field"><label>Amount ($)</label><input type="number" inputmode="decimal" step="0.01" id="e_amt" value="${esc(e.amount||'')}" placeholder="0.00"></div>
       <div class="field"><label>Qty <span class="hint">(optional)</span></label><input type="number" inputmode="decimal" step="0.01" id="e_qty" placeholder="e.g. 30" oninput="expCalcAmount()"></div>
       <div class="field"><label>Unit price ($)</label><input type="number" inputmode="decimal" step="0.01" id="e_unitprice" placeholder="e.g. 1.81" oninput="expCalcAmount()"></div>
@@ -3077,6 +3205,84 @@ function expensesTableHtml(){
     <td style="text-align:right;white-space:nowrap">${quick}${e.receiptPath?`<button class="btn line sm" title="View receipt" onclick="viewReceipt('${esc(e.receiptPath)}')">🧾</button> `:''}<button class="btn line sm" onclick="openExpense('${e.id}')">Edit</button></td>
   </tr>`; }).join('')}</tbody></table>`;
 }
+/* =====================================================================
+   BAS / GST REPORT — the figures for Simpler BAS (G1, 1A, 1B), per quarter
+   ===================================================================== */
+let basOffset=0;
+// costs that never carry GST even when marked "GST included" (loan / finance repayments, interest, bank fees)
+const NO_GST_RX=/\b(finance|loan|interest|repayment)\b/i;
+function basQuarter(off){
+  const now=new Date(); let y=now.getFullYear(), q=Math.floor(now.getMonth()/3)+(off||0);
+  y+=Math.floor(q/4); q=((q%4)+4)%4;
+  const from=isoLocal(new Date(y,q*3,1)), to=isoLocal(new Date(y,q*3+3,0));
+  const due=[[y,3,28],[y,6,28],[y,9,28],[y+1,1,28]][q];   // Mar qtr→28 Apr, Jun→28 Jul, Sep→28 Oct, Dec→28 Feb
+  const fyEnd=q>=2?y+1:y, fq=q>=2?q-1:q+3;   // Australian financial year quarters (Q1 = Jul–Sep)
+  return {from,to,due:isoLocal(new Date(due[0],due[1],due[2])),label:new Date(y,q*3,1).toLocaleDateString('en-AU',{month:'short'})+' – '+new Date(y,q*3+2,1).toLocaleDateString('en-AU',{month:'short',year:'numeric'}),fy:'Q'+fq+' FY'+String(fyEnd-1).slice(2)+'/'+String(fyEnd).slice(2)};
+}
+function expNoGst(e){ return !e.gstInc||e.category==='Bank/Fees'||NO_GST_RX.test(e.description||''); }
+function basFigures(off){
+  const Q=basQuarter(off), cash=(DB.settings.basBasis||'cash')==='cash', inQ=d=>d&&d>=Q.from&&d<=Q.to;
+  const sales=DB.invoices.filter(i=>i.type!=='quote'&&(cash?(i.status==='paid'&&inQ(i.paidAt||i.completed||i.date)):(i.status!=='draft'&&inQ(i.date))));
+  const exps=DB.expenses.filter(e=>inQ(e.date)&&Math.abs(e.amount)>0.004);
+  const withGst=exps.filter(e=>!expNoGst(e)), noGst=exps.filter(expNoGst);
+  const G1=sales.reduce((s,i)=>s+invTotal(i),0), A1=G1/GST_DIVISOR;
+  const purch=exps.reduce((s,e)=>s+e.amount,0), B1=withGst.reduce((s,e)=>s+e.amount,0)/GST_DIVISOR;
+  const missing=withGst.filter(e=>e.amount>82.5&&!e.receiptPath).sort((a,b)=>b.amount-a.amount);
+  return {Q,cash,sales,exps,withGst,noGst,G1,A1,purch,B1,net:A1-B1,missing};
+}
+const r0=n=>Math.round(n);   // the ATO form takes whole dollars
+function basHtml(){
+  const f=basFigures(basOffset), Q=f.Q, today=todayISO();
+  const box=(code,label,v,sub)=>`<div style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;flex:1;min-width:150px">
+    <div class="muted" style="font-size:11px;font-weight:700;letter-spacing:.04em">${code}</div><div style="font-size:12.5px;margin:2px 0 6px">${label}</div>
+    <div style="font-family:'Space Grotesk';font-weight:800;font-size:22px">$${r0(v).toLocaleString('en-AU')}</div><div class="muted" style="font-size:11px">${sub}</div></div>`;
+  const owe=f.net>=0;
+  return `<div class="section-head"><h2>BAS / GST · ${esc(Q.label)} <span class="muted" style="font-size:13px;font-weight:500">${Q.fy}</span></h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <div class="seg"><button class="${f.cash?'on':''}" onclick="setBasBasis('cash')">Cash</button><button class="${f.cash?'':'on'}" onclick="setBasBasis('accrual')">Accrual</button></div>
+        <button class="btn line sm" onclick="basOffset--;basRerender()">‹ Prev</button>
+        ${basOffset?`<button class="btn ghost sm" onclick="basOffset=0;basRerender()">This quarter</button>`:''}
+        <button class="btn line sm" onclick="basOffset++;basRerender()" ${basOffset>=0?'disabled':''}>Next ›</button></div></div>
+    <div class="hint" style="margin-bottom:10px">${Q.to>=today?'Quarter still running — figures will change. ':''}Lodge by <b>${fmtDate(Q.due)}</b> (sooner if your accountant lodges for you, often later). ${f.cash?'Cash basis: sales count when the invoice is <b>paid</b>.':'Accrual basis: sales count when the invoice is <b>issued</b>.'} Purchases count on the expense date.</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      ${box('G1','Total sales (inc. GST)',f.G1,f.sales.length+' invoice'+(f.sales.length===1?'':'s'))}
+      ${box('1A','GST on sales',f.A1,'G1 ÷ 11')}
+      ${box('1B','GST on purchases',f.B1,f.withGst.length+' expenses with GST')}
+      <div style="border:2px solid ${owe?'var(--warn)':'var(--ok)'};border-radius:12px;padding:12px 14px;flex:1;min-width:150px">
+        <div class="muted" style="font-size:11px;font-weight:700;letter-spacing:.04em">${owe?'GST TO PAY':'GST REFUND'}</div><div style="font-size:12.5px;margin:2px 0 6px">1A − 1B</div>
+        <div style="font-family:'Space Grotesk';font-weight:800;font-size:22px;color:${owe?'var(--warn)':'var(--ok)'}">$${Math.abs(r0(f.A1)-r0(f.B1)).toLocaleString('en-AU')}</div><div class="muted" style="font-size:11px">${owe?'you owe the ATO':'the ATO owes you'}</div></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button class="btn" onclick="exportBas()">⬇ Export quarter (CSV for accountant / Xero)</button>
+      <button class="btn line" onclick="copyBas()">📋 Copy BAS figures</button></div>
+    ${f.missing.length?`<h3 style="margin:20px 0 4px;font-size:15px;color:var(--warn)">⚠ ${f.missing.length} expense${f.missing.length>1?'s':''} over $82.50 with no receipt photo · ${money(f.missing.reduce((s,e)=>s+e.amount,0))}</h3>
+      <div class="hint" style="margin-bottom:6px">To claim the GST on a purchase over $82.50 you need the supplier's tax invoice. Tap one to attach its photo.</div>
+      <div class="mkt-wrap"><table class="mkt wk"><tbody>${f.missing.slice(0,60).map(e=>`<tr style="cursor:pointer" onclick="openExpense('${e.id}')"><td data-l="Date">${fmtDate(e.date)}</td><td data-l=""><div class="t-name">${esc(e.description||e.category)}</div><div class="muted" style="font-size:11px">${esc(e.category)}</div></td><td data-l="Amount" class="r">${money(e.amount)}</td><td data-l="GST" class="r muted">${money(e.amount/GST_DIVISOR)}</td></tr>`).join('')}</tbody></table></div>
+      ${f.missing.length>60?`<div class="hint">…and ${f.missing.length-60} more (all in the export).</div>`:''}`:(f.withGst.length?'<div class="hint" style="margin-top:14px;color:var(--ok)">✓ Every expense over $82.50 has a receipt photo.</div>':'')}
+    ${f.noGst.length?`<details style="margin-top:14px"><summary class="hint" style="cursor:pointer">${f.noGst.length} expenses not counted in 1B (${money(f.noGst.reduce((s,e)=>s+e.amount,0))}) — marked no GST, bank fees, or loan / finance repayments</summary>
+      <div class="hint" style="margin-top:6px">${f.noGst.map(e=>`<a href="#" onclick="openExpense('${e.id}');return false">${fmtDate(e.date)} ${esc(e.description||e.category)} ${money(e.amount)}</a>`).join(' · ')}</div></details>`:''}
+    <div class="hint" style="margin-top:12px">Simpler BAS (the default for small businesses) only asks for G1, 1A and 1B — round to whole dollars. Enter them in ATO Online services for business, or send the export to your accountant. Not tax advice — check cash vs accrual and anything unusual with your accountant.</div>`;
+}
+function basRerender(){ const c=document.getElementById('basCard'); if(c) c.innerHTML=basHtml(); }
+async function setBasBasis(b){ DB.settings.basBasis=b; basRerender(); try{ await saveSettingsRow(); }catch(e){ toast('Could not save setting: '+e.message); } }
+function copyBas(){
+  const f=basFigures(basOffset);
+  const t=`BAS ${f.Q.label} (${f.Q.fy}, ${f.cash?'cash':'accrual'} basis)\nG1 Total sales: $${r0(f.G1)}\n1A GST on sales: $${r0(f.A1)}\n1B GST on purchases: $${r0(f.B1)}\n${f.net>=0?'GST to pay':'GST refund'}: $${Math.abs(r0(f.A1)-r0(f.B1))}`;
+  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('BAS figures copied'),()=>prompt('Copy these figures:',t));
+}
+function exportBas(){
+  const f=basFigures(basOffset), job=id=>(DB.jobs.find(j=>j.id===id)||{}).title||'';
+  const rows=[['BAS '+f.Q.label+' — '+f.Q.fy+' — '+(f.cash?'cash':'accrual')+' basis'],[],
+    ['SUMMARY'],['G1 Total sales (inc GST)',f.G1.toFixed(2)],['1A GST on sales',f.A1.toFixed(2)],['1B GST on purchases',f.B1.toFixed(2)],[(f.net>=0?'GST to pay':'GST refund'),Math.abs(f.net).toFixed(2)],[],
+    ['SALES'],['Date','Paid','Invoice','Customer','Description','Total inc GST','GST']];
+  f.sales.sort((a,b)=>(a.date||'').localeCompare(b.date||'')).forEach(i=>rows.push([i.date||'',i.paidAt||'',i.number,custName(i.customerId),invDesc(i),invTotal(i).toFixed(2),(invTotal(i)/GST_DIVISOR).toFixed(2)]));
+  rows.push([],['PURCHASES'],['Date','Category','Description','Job','Amount','GST claimed','Receipt','Paid from']);
+  f.exps.sort((a,b)=>(a.date||'').localeCompare(b.date||'')).forEach(e=>rows.push([e.date||'',e.category||'',e.description||'',job(e.jobId),e.amount.toFixed(2),expNoGst(e)?'0.00':(e.amount/GST_DIVISOR).toFixed(2),e.receiptPath?'Yes':(e.amount>82.5&&!expNoGst(e)?'MISSING':'No'),e.paidFrom||'']));
+  const csv=rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\r\n');
+  const b=new Blob(['﻿'+csv],{type:'text/csv'}); const u=URL.createObjectURL(b); const a=document.createElement('a'); a.href=u; a.download='MIH-BAS-'+f.Q.from.slice(0,7)+'-to-'+f.Q.to.slice(0,7)+'.csv'; a.click(); URL.revokeObjectURL(u);
+  toast('BAS export downloaded');
+}
+
 function exportExpenses(){
   const rows=[['Date','Category','Description','Job','Amount','GST included','Recurring','Pay status','Paid by','Paid from','Receipt','Recorded by']];
   [...DB.expenses].sort((a,b)=>(a.date||'').localeCompare(b.date||'')).forEach(e=>rows.push([e.date||'',e.category||'',e.description||'',(e.jobId?(DB.jobs.find(j=>j.id===e.jobId)||{}).title||'':''),e.amount,e.gstInc?'Yes':'No',e.recurring||'',expStatus(e),e.paidBy||'',e.paidFrom||'',e.receiptPath?'Yes':'',e.ownerName||'']));
@@ -3217,6 +3423,231 @@ function weeklyTargetsHtml(){
     <div class="hint">Sales = invoices marked paid this week. Profit = those sales less every expense dated this week. The profit target pays both directors (${money(1758)} each), sets aside GST and the loan reserve, and leaves a buffer.</div>
   </div>`;
 }
+/* ---- week by job: what each job made this week, and the week's expenses to tidy up ---- */
+let wkOffset=0;
+function invsForJob(j){ return DB.invoices.filter(i=>i.type!=='quote'&&i.jobId===j.id); }
+function costsFor(jobId,invIds){ return DB.expenses.filter(e=>(jobId&&e.jobId===jobId)||(e.invoiceId&&invIds.includes(e.invoiceId))); }
+function weekJobRows(from,to){
+  const inWk=d=>d&&d>=from&&d<=to, rows=[], seenInv=new Set();
+  DB.jobs.forEach(j=>{
+    const invs=invsForJob(j), paidIn=invs.find(i=>i.status==='paid'&&inWk(i.paidAt||i.completed||i.date));
+    const day=inWk(j.date)?j.date:(paidIn?(paidIn.paidAt||paidIn.completed||paidIn.date):null);
+    if(!day) return;
+    invs.forEach(i=>seenInv.add(i.id));
+    rows.push({day,job:j,invs,paidThisWeek:!!paidIn&&!inWk(j.date)});
+  });
+  // invoices paid this week that aren't linked to a job
+  DB.invoices.filter(i=>i.type!=='quote'&&i.status==='paid'&&!seenInv.has(i.id)&&inWk(i.paidAt||i.completed||i.date))
+    .forEach(i=>rows.push({day:i.paidAt||i.completed||i.date,job:null,invs:[i],paidThisWeek:true}));
+  rows.forEach(r=>{
+    const ids=r.invs.map(i=>i.id);
+    r.rev=r.invs.reduce((s,i)=>s+invTotal(i),0);
+    r.est=!r.invs.length&&r.job&&r.job.value?Number(r.job.value):0;
+    r.costs=costsFor(r.job&&r.job.id,ids).reduce((s,e)=>s+e.amount,0);
+    r.profit=(r.rev||r.est)-r.costs;
+  });
+  return rows.sort((a,b)=>a.day.localeCompare(b.day)||((a.job&&a.job.time)||'').localeCompare((b.job&&b.job.time)||''));
+}
+function dayLabel(iso){ return new Date(iso+'T00:00:00').toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'short'}); }
+function weekBreakdownHtml(){
+  const from=weekStartISO(wkOffset), to=addDaysTo(from,6), inWk=d=>d&&d>=from&&d<=to;
+  const rows=weekJobRows(from,to);
+  const exps=DB.expenses.filter(e=>inWk(e.date)).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const linked=new Set(rows.flatMap(r=>costsFor(r.job&&r.job.id,r.invs.map(i=>i.id)).map(e=>e.id)));
+  const general=exps.filter(e=>!e.jobId&&!e.invoiceId);
+  const tRev=rows.reduce((s,r)=>s+r.rev,0), tCost=rows.reduce((s,r)=>s+r.costs,0), tGen=general.reduce((s,e)=>s+e.amount,0);
+  const nav=`<div style="display:flex;gap:6px;align-items:center">
+      <button class="btn line sm" onclick="wkOffset--;wkRerender()">‹ Prev</button>
+      ${wkOffset?`<button class="btn ghost sm" onclick="wkOffset=0;wkRerender()">This week</button>`:''}
+      <button class="btn line sm" onclick="wkOffset++;wkRerender()" ${wkOffset>=0?'disabled':''}>Next ›</button></div>`;
+  let lastDay='', body='';
+  rows.forEach(r=>{
+    if(r.day!==lastDay){ lastDay=r.day; body+=`<tr class="mkt-sep"><td colspan="6">${esc(dayLabel(r.day))}</td></tr>`; }
+    const j=r.job, inv=r.invs[0], ids=r.invs.map(i=>i.id);
+    const name=j?(custName(j.customerId)!=='—'?custName(j.customerId):j.title):custName(inv.customerId);
+    const margin=(r.rev||r.est)?Math.round(r.profit/(r.rev||r.est)*100):null;
+    body+=`<tr>
+      <td data-l=""><div class="t-name" style="cursor:pointer" onclick="${j?`openJob('${j.id}')`:`previewInvoice('${inv.id}')`}">${esc(name)}</div><div class="muted" style="font-size:11.5px">${esc(j?j.title:invDesc(inv))}${j&&j.time?' · '+esc(j.time):''}${r.paidThisWeek?' · <b>paid this week</b>':''}</div></td>
+      <td data-l="Invoice">${r.invs.length?r.invs.map(i=>`<a href="#" onclick="previewInvoice('${i.id}');return false">${esc(i.number)}</a> ${invBadge(i.status)}`).join('<br>'):'<span class="muted">not invoiced</span>'}</td>
+      <td data-l="Revenue" class="r">${r.rev?money(r.rev):(r.est?`<span class="muted">${money(r.est)} est.</span>`:'—')}</td>
+      <td data-l="Costs" class="r"><a href="#" onclick="openJobCosts('${j?j.id:''}','${ids.join(',')}');return false">${money(r.costs)}</a></td>
+      <td data-l="Profit" class="r t-name" style="color:${r.profit>=0?'var(--ok)':'var(--danger)'}">${money(r.profit)}${margin!=null?`<div class="muted" style="font-size:11px;font-weight:500">${margin}%</div>`:''}</td>
+      <td data-l="" class="r" style="white-space:nowrap"><button class="btn ghost sm" onclick="wkAddCost('${j?j.id:''}','${!j&&inv?inv.id:''}')">+ Cost</button></td>
+    </tr>`;
+  });
+  const jobsTable=rows.length?`<div class="mkt-wrap"><table class="mkt wk"><thead><tr><th>Job</th><th>Invoice</th><th class="r">Revenue</th><th class="r">Costs</th><th class="r">Profit</th><th></th></tr></thead><tbody>
+      ${body}
+      <tr class="mkt-total"><td data-l="">Jobs total</td><td data-l=""></td><td data-l="Revenue" class="r">${money(tRev)}</td><td data-l="Costs" class="r">${money(tCost)}</td><td data-l="Profit" class="r" style="color:${tRev-tCost>=0?'var(--ok)':'var(--danger)'}">${money(tRev-tCost)}</td><td data-l=""></td></tr>
+      <tr class="organic"><td data-l="">Running costs not tied to a job</td><td data-l=""></td><td data-l="" class="r"></td><td data-l="Costs" class="r">${money(tGen)}</td><td data-l="Profit" class="r">${money(-tGen)}</td><td data-l=""></td></tr>
+    </tbody></table></div>`:emptyState('▤','No jobs this week','Booked jobs and invoices paid this week show here.');
+  const expRow=(e,child,parent)=>{
+    const lj=e.jobId||(e.invoiceId?((DB.invoices.find(i=>i.id===e.invoiceId)||{}).jobId||''):'');
+    const kids=child?[]:receiptItems(e), isReceipt=kids.length>0;
+    const needsJob=['Materials','Subcontractor','Tools & Equipment'].includes(e.category)&&!(linked.has(e.id)||e.jobId||e.invoiceId)&&!(isReceipt&&e.amount<0.005);
+    const name=child?itemName(e):(e.description||e.category);
+    const sub=child?(e.category===STOCK_CAT?'📦 in van stock':(lj?'used on job':e.category)):
+      esc(e.category)+(e.paidFrom?' · '+esc(e.paidFrom):'')+(isReceipt?` · <b>receipt ${money(e.amount+kids.reduce((s,k)=>s+k.amount,0))}</b>, ${kids.length} item${kids.length>1?'s':''} broken out`:'');
+    const alloc=child?allocSelect(e,rows,null,e.category===STOCK_CAT?'__stock':lj).replace('<select ',`<select onchange="wkAlloc('${e.id}',this.value)" `)
+      :(isReceipt&&e.amount<0.005?'<span class="muted">all items allocated ✓</span>':expJobSelect(e,lj,rows));
+    return `<tr${needsJob?' style="background:#fffbeb"':''}${child?' class="rc-item"':''}>
+      <td data-l="${child?'':'Date'}" style="white-space:nowrap">${child?'':fmtDate(e.date)}</td>
+      <td data-l=""><div class="t-name" style="cursor:pointer${child?';font-weight:600':''}" onclick="openExpense('${e.id}')">${child?'↳ ':''}${esc(name)}</div><div class="muted" style="font-size:11px">${isReceipt&&e.amount>0.004?'unallocated part below · ':''}${sub}</div></td>
+      <td data-l="${child?'Goes to':'Job'}">${alloc}</td>
+      <td data-l="${isReceipt?'Unallocated':'Amount'}" class="r"><input type="number" step="0.01" inputmode="decimal" value="${e.amount}" style="width:100px;text-align:right" onchange="wkSetAmount('${e.id}',this.value)"></td>
+      <td data-l="" class="r" style="white-space:nowrap">${child?'':`<button class="btn line sm" onclick="splitExpense('${e.id}')">Break up</button> `}<button class="btn line sm" title="Delete" style="color:var(--danger)" onclick="wkDelete('${e.id}')">🗑</button></td>
+    </tr>`; };
+  const shownKids=new Set();
+  const expRows=exps.map(e=>{ if(receiptOf(e)||(e.importRef&&ITEM_RX.test(e.importRef))) return ''; const kids=receiptItems(e); kids.forEach(k=>shownKids.add(k.id)); return expRow(e)+kids.map(k=>expRow(k,true,e)).join(''); }).join('')
+    + exps.filter(e=>receiptOf(e)&&!shownKids.has(e.id)).map(e=>expRow(e)).join('')
+    + (()=>{ // items whose original bill row is gone: show them under a header for that bill
+      const groups={}; exps.filter(e=>e.importRef&&ITEM_RX.test(e.importRef)&&!receiptOf(e)).forEach(e=>{ const r=rootRef(e.importRef); (groups[r]=groups[r]||[]).push(e); });
+      return Object.values(groups).map(g=>`<tr><td data-l="Date" style="white-space:nowrap">${fmtDate(g[0].date)}</td>
+        <td data-l=""><div class="t-name">${esc(shopName(g[0]))}</div><div class="muted" style="font-size:11px">${esc(g[0].paidFrom||'')} · <b>receipt ${money(g.reduce((s,e)=>s+e.amount,0))}</b>, ${g.length} items</div></td>
+        <td data-l=""><span class="muted">all items allocated ✓</span></td><td data-l="" class="r"></td><td data-l=""></td></tr>`
+        +g.map(k=>expRow(k,true)).join('')).join(''); })();
+  return `<div class="section-head"><h2>Week by job · ${fmtDate(from)} – ${fmtDate(to)}</h2>${nav}</div>
+    ${jobsTable}
+    <h3 style="margin:22px 0 4px;font-size:15px">Expenses this week <span class="muted" style="font-weight:500;font-size:12.5px">${exps.length} · ${money(exps.reduce((s,e)=>s+e.amount,0))}</span></h3>
+    <div class="hint" style="margin-bottom:8px">Pick the job each cost was for, fix an amount, or <b>Break up</b> a bill (e.g. a Haymans run) into items for different jobs or van stock. Yellow = materials or labour not linked to a job yet. Changes save straight away.</div>
+    ${exps.length?`<div class="mkt-wrap"><table class="mkt wk"><thead><tr><th>Date</th><th>Expense</th><th>Job</th><th class="r">Amount</th><th></th></tr></thead><tbody>${expRows}</tbody></table></div>`:'<div class="muted">No expenses dated this week.</div>'}
+    ${stockHtml()}`;
+}
+function wkRerender(){ const c=document.getElementById('wkCard'); if(c) c.innerHTML=weekBreakdownHtml(); else rerenderFin(); }
+function jobOptLabel(j){ const n=custName(j.customerId); return (j.date?fmtDate(j.date)+' · ':'')+(n!=='—'?n+' — ':'')+(j.title||''); }
+function expJobSelect(e,cur,rows,id){
+  const near=DB.jobs.filter(j=>j.date&&e.date&&Math.abs((new Date(j.date)-new Date(e.date))/864e5)<=21).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const wkJobs=rows.filter(r=>r.job).map(r=>r.job);
+  const list=[...wkJobs,...near.filter(j=>!wkJobs.includes(j))];
+  if(cur&&!list.some(j=>j.id===cur)){ const cj=DB.jobs.find(j=>j.id===cur); if(cj) list.unshift(cj); }
+  return `<select ${id?`id="${id}"`:`onchange="wkSetJob('${e.id}',this.value)"`} style="max-width:260px"><option value="">— general / no job —</option>${list.map(j=>`<option value="${j.id}" ${j.id===cur?'selected':''}>${esc(jobOptLabel(j))}</option>`).join('')}</select>`;
+}
+async function wkSave(e,changes){
+  const before={...e}; Object.assign(e,changes);
+  try{ await upsertExp(e); }catch(err){ Object.assign(e,before); toast('Save failed: '+err.message); }
+  if(currentView==='financials') viewFinancials(); else wkRerender();   // refresh totals too
+}
+function wkAddCost(jobId,invId){ const j=DB.jobs.find(x=>x.id===jobId); openExpense(null,jobId||'',j?'Materials — '+jobOptLabel(j):'',invId||''); }
+function wkSetJob(id,jobId){ const e=DB.expenses.find(x=>x.id===id); if(e) wkSave(e,{jobId,invoiceId:''}).then(()=>toast(jobId?'Cost linked to job':'Cost set to general')); }
+function wkSetAmount(id,v){ const e=DB.expenses.find(x=>x.id===id), a=Math.round((parseFloat(v)||0)*100)/100; if(e&&a!==e.amount) wkSave(e,{amount:a}).then(()=>toast('Amount updated')); }
+/* receipts: items broken out of a bill keep its import ref + '-p…' so they stay grouped under it */
+const ITEM_RX=/-(p[0-9a-z]+|split\d+)$/;
+function rootRef(ref){ let r=ref||''; while(ITEM_RX.test(r)) r=r.replace(ITEM_RX,''); return r; }   // items of items still belong to the original bill
+function receiptOf(e){ if(!e.importRef||!ITEM_RX.test(e.importRef)) return null; const ref=rootRef(e.importRef); return DB.expenses.find(x=>x!==e&&x.importRef===ref)||null; }
+function receiptItems(p){ if(!p.importRef||ITEM_RX.test(p.importRef)) return []; return DB.expenses.filter(c=>c!==p&&c.importRef&&ITEM_RX.test(c.importRef)&&rootRef(c.importRef)===p.importRef); }
+function shopName(e){ const d=(e.description||'').split(' — '); return (d.length>1?d.slice(1).join(' — '):d[0]).replace(/ \(split\)$/,''); }
+function itemName(e){ return (e.description||'').replace(/ \(split\)$/,'').split(' — ')[0]||e.category; }
+/* ---- break a bill into parts: each part goes to a job, to van stock, or stays general ---- */
+const STOCK_CAT='Stock (van)';
+function allocSelect(e,rows,id,cur){
+  return expJobSelect(e,cur||'',rows,id).replace('<option value="">— general / no job —</option>',
+    `<option value="">— general / no job —</option><option value="__stock" ${cur==='__stock'?'selected':''}>📦 Van stock (use on a job later)</option>`);
+}
+function splitExpense(id){
+  const e=DB.expenses.find(x=>x.id===id); if(!e) return;
+  const from=weekStartISO(wkOffset);
+  window._split={id,n:0,rows:weekJobRows(from,addDaysTo(from,6))};
+  modal('Break up '+(e.description||e.category)+' · '+money(e.amount),`
+    <div class="hint" style="margin-bottom:10px">List what was on the receipt. Send each part to a job, to <b>van stock</b>, or leave it general. Whatever isn't listed stays on the original bill.</div>
+    <div class="muted" style="display:grid;grid-template-columns:2fr 70px 100px 2fr;gap:6px;font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:4px"><span>Item</span><span>Qty</span><span>$ total</span><span>Goes to</span></div>
+    <div id="spLines"></div>
+    <button class="btn ghost sm" onclick="addSplitLine()">+ Add item</button>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px"><input type="checkbox" id="sp_parts" style="width:auto"> 💾 Save items with a qty to my parts price list</label>
+    <div class="t-name" style="margin-top:10px" id="spLeft">Left on original: ${money(e.amount)}</div>`,
+    [{label:'Save parts',cls:'btn',act:()=>doSplit()}],'wide');
+  addSplitLine(); addSplitLine();
+}
+function addSplitLine(){
+  const s=window._split, e=DB.expenses.find(x=>x.id===s.id), k=s.n++;
+  document.getElementById('spLines').insertAdjacentHTML('beforeend',`<div style="display:grid;grid-template-columns:2fr 70px 100px 2fr;gap:6px;margin-bottom:6px">
+    <input id="sp_d${k}" placeholder="e.g. 2.5mm TPS 100m">
+    <input id="sp_q${k}" type="number" step="0.01" inputmode="decimal" placeholder="qty">
+    <input id="sp_a${k}" type="number" step="0.01" inputmode="decimal" placeholder="$" oninput="splitLeft()">
+    ${allocSelect(e,s.rows,'sp_j'+k)}</div>`);
+}
+function splitParts(){ const p=[]; for(let k=0;k<window._split.n;k++){ const a=parseFloat(val('sp_a'+k))||0; if(a>0) p.push({a:Math.round(a*100)/100,j:val('sp_j'+k),d:val('sp_d'+k).trim(),q:parseFloat(val('sp_q'+k))||0}); } return p; }
+function splitLeft(){ const e=DB.expenses.find(x=>x.id===window._split.id); const left=e.amount-splitParts().reduce((s,p)=>s+p.a,0); const el=document.getElementById('spLeft'); if(el){ el.textContent='Left on original: '+money(left); el.style.color=left<-0.004?'var(--danger)':''; } }
+async function doSplit(){
+  const e=DB.expenses.find(x=>x.id===window._split.id), parts=splitParts(); if(!e||!parts.length) return toast('Enter a $ amount for at least one item');
+  const left=Math.round((e.amount-parts.reduce((s,p)=>s+p.a,0))*100)/100; if(left<0) return toast('Items add up to more than the bill');
+  const savePrices=(document.getElementById('sp_parts')||{}).checked, shop=e.description||e.category;
+  closeModal(); toast('Saving…');
+  try{
+    if(!e.importRef){ e.importRef='RCPT-'+String(e.id).replace(/-/g,'').slice(0,10); await upsertExp(e); }   // gives the receipt an id its items can point back to
+    let n=0;
+    for(const p of parts){ n++;
+      const stock=p.j==='__stock';
+      const desc=(p.d||'Part')+(p.q?' ×'+p.q:'')+' — '+shop;
+      const o={...e,id:uid(),amount:p.a,jobId:stock?'':p.j,invoiceId:'',category:stock?STOCK_CAT:e.category,description:desc,importRef:e.importRef?e.importRef+'-p'+Date.now().toString(36)+n:'',recurring:''};
+      await upsertExp(o); DB.expenses.push(o);
+      if(savePrices&&p.d&&p.q>0){ const unit=Math.round(p.a/p.q*100)/100, ex=DB.parts.find(x=>x.name.toLowerCase()===p.d.toLowerCase());
+        const part=ex?{...ex,price:unit}:{id:uid(),name:p.d,price:unit,unit:'',category:'Materials',notes:'From '+shop,ownerId:me.id,ownerName:me.name};
+        try{ await upsertPart(part); if(ex) Object.assign(ex,part); else DB.parts.push(part); }catch(_){} }
+    }
+    e.amount=left; await upsertExp(e);   // the receipt stays (even at $0) so you can see where every item went
+  }catch(err){ viewFinancials(); return toast('Save failed part-way: '+err.message); }
+  viewFinancials(); toast('Bill broken into '+parts.length+' part'+(parts.length>1?'s':''));
+}
+async function wkAlloc(id,v){
+  const e=DB.expenses.find(x=>x.id===id); if(!e) return; const p=receiptOf(e);
+  const baseCat=(p&&p.category!==STOCK_CAT?p.category:'Materials');
+  const ch=v==='__stock'?{jobId:'',invoiceId:'',category:STOCK_CAT}:{jobId:v,invoiceId:'',category:e.category===STOCK_CAT?baseCat:e.category};
+  await wkSave(e,ch); toast(v==='__stock'?'Moved to van stock':(v?'Item used on job':'Item set to general'));
+}
+async function wkDelete(id){
+  const e=DB.expenses.find(x=>x.id===id); if(!e) return;
+  const p=receiptOf(e), kids=receiptItems(e);
+  const msg=p?'Remove item “'+itemName(e)+'” ('+money(e.amount)+') from the '+(p.description||'')+' receipt?'
+    :'Delete “'+(e.description||e.category)+'” '+money(e.amount+kids.reduce((s,k)=>s+k.amount,0))+(kids.length?' and its '+kids.length+' item'+(kids.length>1?'s':''):'')+'? This can\'t be undone.';
+  if(!confirm(msg)) return;
+  const giveBack=p&&confirm('Put its '+money(e.amount)+' back on the receipt as unallocated?\n\nOK = yes (you just want to re-do this item)\nCancel = no, just delete it (e.g. it was a duplicate)');
+  try{
+    if(giveBack){ p.amount=Math.round((p.amount+e.amount)*100)/100; await upsertExp(p); }
+    for(const k of kids){ await delRow('expenses',k.id); }
+    await delRow('expenses',id);
+  }catch(err){ viewFinancials(); return toast('Delete failed: '+err.message); }
+  const gone=new Set([id,...kids.map(k=>k.id)]); DB.expenses=DB.expenses.filter(x=>!gone.has(x.id)); viewFinancials(); toast(giveBack?'Item removed — cost back on the receipt':'Deleted');
+}
+/* ---- van stock: parts bought ahead, moved onto a job when used ---- */
+function stockItems(){ return DB.expenses.filter(e=>e.category===STOCK_CAT&&e.amount>0.004).sort((a,b)=>(b.date||'').localeCompare(a.date||'')); }
+function stockHtml(){
+  const list=stockItems(); if(!list.length) return '';
+  return `<h3 style="margin:22px 0 4px;font-size:15px">📦 Van stock <span class="muted" style="font-weight:500;font-size:12.5px">${list.length} items · ${money(list.reduce((s,e)=>s+e.amount,0))}</span></h3>
+    <div class="hint" style="margin-bottom:8px">Parts bought for stock. When you use some on a job, tap <b>Use on job</b> and that cost moves onto the job.</div>
+    <div class="mkt-wrap"><table class="mkt wk"><thead><tr><th>Bought</th><th>Item</th><th class="r">Value left</th><th></th></tr></thead><tbody>
+    ${list.map(e=>`<tr><td data-l="Bought">${fmtDate(e.date)}</td><td data-l=""><div class="t-name">${esc(e.description)}</div></td><td data-l="Value left" class="r">${money(e.amount)}</td>
+      <td data-l="" class="r" style="white-space:nowrap"><button class="btn ghost sm" onclick="useStock('${e.id}')">Use on job</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+function useStock(id){
+  const e=DB.expenses.find(x=>x.id===id); if(!e) return;
+  const recent={...e,date:todayISO()};
+  modal('Use stock on a job',`<div class="hint" style="margin-bottom:10px">${esc(e.description)} · ${money(e.amount)} left</div>
+    <div class="frow"><div class="field full"><label>Job</label>${expJobSelect(recent,'',[],'us_j')}</div>
+    <div class="field"><label>Cost used ($)</label><input id="us_a" type="number" step="0.01" inputmode="decimal" value="${e.amount}"></div></div>`,
+    [{label:'Move to job',cls:'btn',act:async()=>{
+      const j=val('us_j'), a=Math.round((parseFloat(val('us_a'))||0)*100)/100;
+      if(!j) return toast('Pick a job'); if(!(a>0)||a>e.amount+0.004) return toast('Enter an amount up to '+money(e.amount));
+      closeModal();
+      const p=receiptOf(e), rest=Math.round((e.amount-a)*100)/100;
+      try{
+        if(rest<=0.004){ Object.assign(e,{jobId:j,invoiceId:'',category:'Materials'}); await upsertExp(e); }   // whole item used: it stays on its receipt, now marked to the job
+        else {
+          const base=p?p.importRef:(e.importRef||('RCPT-'+String(e.id).replace(/-/g,'').slice(0,10)));
+          if(!p&&!e.importRef){ e.importRef=base; }
+          const o={...e,id:uid(),amount:a,jobId:j,invoiceId:'',category:'Materials',importRef:base+'-p'+Date.now().toString(36),recurring:''};
+          await upsertExp(o); DB.expenses.push(o); e.amount=rest; await upsertExp(e); }
+      }catch(err){ viewFinancials(); return toast('Save failed: '+err.message); }
+      viewFinancials(); toast('Moved '+money(a)+' to the job'); }}]);
+}
+function openJobCosts(jobId,invIdsCsv){
+  const ids=(invIdsCsv||'').split(',').filter(Boolean), list=costsFor(jobId,ids);
+  const j=DB.jobs.find(x=>x.id===jobId);
+  modal('Costs — '+(j?jobOptLabel(j):'invoice'),`
+    ${list.length?`<table><tbody>${list.map(e=>`<tr style="cursor:pointer" onclick="closeModal();openExpense('${e.id}')"><td>${fmtDate(e.date)}</td><td><div class="t-name">${esc(e.description||e.category)}</div><div class="muted" style="font-size:11px">${esc(e.category)}</div></td><td style="text-align:right" class="t-name">${money(e.amount)}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">No costs linked yet.</div>'}
+    <div class="hint" style="margin-top:10px">Tap a cost to edit it. To move a bill from the Zeller import onto this job, use the Job dropdown in “Expenses this week”.</div>`,
+    [{label:'+ Add cost',cls:'btn',act:()=>{ closeModal(); openExpense(null,jobId||'',j?'Materials — '+jobOptLabel(j):'',jobId?'':(ids[0]||'')); }}]);
+}
+
 function editTargets(){
   const s=DB.settings;
   modal('Weekly targets',`
@@ -3317,12 +3748,15 @@ function viewFinancials(){
   const owedTxt=Object.entries(pt.owedBy).map(([w,v])=>esc(w)+' '+money(v)).join(' · ')||'nothing owed back';
   c.innerHTML=`
    ${weeklyTargetsHtml()}
+   ${inboxMatchHtml()}
+   <div class="card pad" id="wkCard" style="margin-bottom:18px">${weekBreakdownHtml()}</div>
    <div class="grid stat-grid" style="margin-bottom:22px">
      ${stat('Revenue (paid)',money(paidRev),'invoices marked paid','＄')}
      ${stat('Expenses',money(totalExp),DB.expenses.length+' recorded','▣')}
      ${stat('Net profit',money(net),'revenue − expenses','✓')}
      ${stat('Owed back to partners',money(pt.owed),owedTxt+(pt.due?' · bills due '+money(pt.due):''),'◍')}
    </div>
+   <div class="card pad" id="basCard" style="margin-bottom:18px">${basHtml()}</div>
    <div class="card pad" style="margin-bottom:18px">
      <div class="section-head"><h2>Google Sheet</h2><a href="https://docs.google.com/spreadsheets/d/${esc(sheetId())}" target="_blank" class="btn line sm">Open sheet ↗</a></div>
      <button class="btn" onclick="sheetsSync()">⇪ Sync finances to Google Sheet</button> <span class="hint" id="sheetStatus" style="margin-left:8px">${DB.settings.lastSheetSync?'Last synced '+new Date(DB.settings.lastSheetSync).toLocaleString('en-AU'):'Not synced yet'}</span>
@@ -3366,7 +3800,9 @@ function modal(title,body,actions,wideCls){
         <div class="modal-body">${body}</div>
         <div class="modal-foot">${acts.map((a,i)=>`<button class="btn ${a.cls==='danger'?'danger':a.cls==='line'?'line':a.cls==='btn'?'':'ghost'}" data-i="${i}">${esc(a.label)}</button>`).join('')}</div>
       </div></div>`;
-  const btns=document.querySelectorAll('.modal-foot button'); acts.forEach((a,i)=>{ btns[i].onclick=a.act; });
+  const btns=document.querySelectorAll('.modal-foot button');
+  acts.forEach((a,i)=>{ const b=btns[i]; b.onclick=async ev=>{ if(b.dataset.busy) return; b.dataset.busy='1'; b.disabled=true;   // one click = one save
+    try{ await a.act(ev); } finally{ if(b.isConnected){ b.disabled=false; delete b.dataset.busy; } } }; });
 }
 function closeModal(){ document.getElementById('modalRoot').innerHTML=''; }
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeModal(); });
