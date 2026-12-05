@@ -399,7 +399,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.05-69';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.05-70';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -1127,6 +1127,17 @@ async function loadInbox(){
     DB.inbox=(data||[]).filter(f=>f.name&&!f.name.startsWith('.')).map(f=>({path:'inbox/'+f.name,name:f.name,...inboxMeta(f.name)})).filter(f=>!used.has(f.path));
   }catch(e){}
 }
+// date field: calendar picker (defaults to today) + one-tap Today / Yesterday
+function datePickHtml(id,value){
+  const v=value||todayISO(), t=todayISO(), y=addDaysTo(t,-1);
+  const chip=(d,l)=>`<button type="button" class="btn ${v===d?'':'line'} sm" data-d="${d}" onclick="setDatePick('${id}','${d}')">${l}</button>`;
+  return `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input type="date" id="${id}" value="${esc(v)}" style="flex:1;min-width:140px" oninput="setDatePick('${id}',this.value,true)">
+    <span id="${id}_chips" style="display:flex;gap:6px">${chip(t,'Today')}${chip(y,'Yesterday')}</span></div>`;
+}
+function setDatePick(id,d,fromInput){
+  const el=document.getElementById(id); if(el&&!fromInput) el.value=d;
+  document.querySelectorAll('#'+id+'_chips button').forEach(b=>b.className='btn '+(b.dataset.d===d?'':'line ')+'sm');
+}
 function receiptCardHtml(){
   const n=DB.inbox.length;
   return `<div class="card pad rcpt-card" style="margin-bottom:18px">
@@ -1168,7 +1179,7 @@ async function inboxUpload(files){
 function askReceiptAmount(path){
   modal('Receipt saved ✓',`<div class="hint" style="margin-bottom:10px">Add the total and it'll match itself to the expense when the bank transaction comes in. Skip if you're busy — you can match it later.</div>
     <div class="frow"><div class="field"><label>Total on receipt ($)</label><input id="ra_amt" type="number" step="0.01" inputmode="decimal" autofocus></div>
-    <div class="field"><label>Date on receipt</label><input id="ra_date" type="date" value="${todayISO()}"></div></div>`,
+    <div class="field"><label>Date on receipt</label>${datePickHtml('ra_date',todayISO())}</div></div>`,
     [{label:'Skip',cls:'line',act:async()=>{ closeModal(); await autoMatchReceipts(); render(); }},
      {label:'Save',cls:'btn',act:async()=>{ const a=parseFloat(val('ra_amt')), d=val('ra_date')||todayISO(); closeModal();
         if(a>0||d!==todayISO()) await renameInbox(path,d,a>0?a:null);
@@ -2873,7 +2884,7 @@ function openExpense(id,presetJobId,presetDesc,presetInvoiceId){
       </div>
     </div>
     <div class="frow">
-      <div class="field"><label>Date</label><input type="date" id="e_date" value="${esc(e.date)}"></div>
+      <div class="field"><label>Date</label>${datePickHtml('e_date',e.date)}</div>
       <div class="field"><label>Amount ($)</label><input type="number" inputmode="decimal" step="0.01" id="e_amt" value="${esc(e.amount||'')}" placeholder="0.00"></div>
       <div class="field"><label>Qty <span class="hint">(optional)</span></label><input type="number" inputmode="decimal" step="0.01" id="e_qty" placeholder="e.g. 30" oninput="expCalcAmount()"></div>
       <div class="field"><label>Unit price ($)</label><input type="number" inputmode="decimal" step="0.01" id="e_unitprice" placeholder="e.g. 1.81" oninput="expCalcAmount()"></div>
