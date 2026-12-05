@@ -394,7 +394,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.05-61';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.05-63';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -789,24 +789,31 @@ async function loadAdSpend(){
     const c=document.getElementById('mktCard'); if(c) c.innerHTML=mktHtml();
   }catch(e){}
 }
+const platformOf=src=>/google/i.test(src||'')?'google':(/facebook|meta|instagram/i.test(src||'')?'meta':'');
+// small old campaigns left off the dashboard (under $100 all time) — not flagged as unmatched spend
+const IGNORED_ADS='reception, issues with your tv, awareness';
+function adMatch(c,a){ return !!c.adWords&&(!c.platform||platformOf(a.source)===c.platform)&&wordsHit(a.campaign,c.adWords); }
 const AD_GST=1.1;   // Meta & Google add 10% GST to Australian ad bills; the CRM shows money inc. GST
 // starts with your current Meta TV campaign until you save your own list
-const NOT_REFERRAL='-referral, -repeat';   // word-of-mouth leads never count against an ad
+// Meta campaigns get website / Facebook leads; Google campaigns get leads whose source is Google. Word-of-mouth never counts.
+const META_SRC='-referral, -repeat, -google', GOOGLE_SRC='google';
 const DEFAULT_CAMPAIGNS=[
-  // Google search campaigns that weren't tied to one service: any lead that came from Google while they ran
-  {id:'google-general',name:'Google search — general + suburbs',serviceWords:'',sourceWords:'google',adWords:'sme, springfield lakes, greenslopes',expenseWords:'',start:'2026-06-16',end:'2026-08-24'},
-  {id:'starlink',name:'Starlink installation',serviceWords:'starlink, satellite',sourceWords:NOT_REFERRAL,adWords:'starlink',expenseWords:'',start:'2026-06-09',end:''},
-  {id:'floating-cabinet',name:'Floating cabinet + TV mount',serviceWords:'cabinet, floating',sourceWords:NOT_REFERRAL,adWords:'floating',expenseWords:'',start:'2026-11-26',end:''},
-  {id:'meta-tv',name:'TV wall mounting',serviceWords:'tv, wall mount, mounting',sourceWords:NOT_REFERRAL,adWords:'tv, wall mount, -floating, -reception, -issues with your tv',expenseWords:'facebk, facebook, meta',start:'2025-07-16',end:''},
-  {id:'ev-solar',name:'EV + Solar',serviceWords:'solar',sourceWords:NOT_REFERRAL,adWords:'solar',expenseWords:'',start:'2026-11-05',end:''},
-  {id:'ev',name:'EV chargers',serviceWords:'ev, charger',sourceWords:NOT_REFERRAL,adWords:'ev, charger, -solar',expenseWords:'',start:'2026-07-19',end:''},
-  {id:'cctv',name:'CCTV + Alarm',serviceWords:'cctv, security, alarm, camera',sourceWords:NOT_REFERRAL,adWords:'cctv, security, alarm',expenseWords:'',start:'2026-09-02',end:''},
-  {id:'wifi',name:'Wi-Fi & networking',serviceWords:'wi-fi, wifi, network',sourceWords:NOT_REFERRAL,adWords:'wifi, wi-fi',expenseWords:'',start:'2026-10-16',end:''},
-  {id:'tv-reception',name:'TV reception / antenna',serviceWords:'antenna, reception',sourceWords:NOT_REFERRAL,adWords:'reception, issues with your tv',expenseWords:'',start:'2025-07-16',end:''},
-  {id:'awareness',name:'Brand awareness (video)',serviceWords:'',sourceWords:'',adWords:'awareness',expenseWords:'',start:'2026-07-24',end:'',noLeads:true},
+  // ---- Meta (Facebook / Instagram) ----
+  {id:'floating-cabinet',platform:'meta',name:'Floating cabinet + TV mount',serviceWords:'cabinet, floating',sourceWords:META_SRC,adWords:'floating',expenseWords:'',start:'2026-11-26',end:''},
+  {id:'meta-tv',platform:'meta',name:'TV wall mounting',serviceWords:'tv, wall mount, mounting',sourceWords:META_SRC,adWords:'tv, wall mount, -floating, -reception, -issues with your tv',expenseWords:'facebk, facebook, meta',start:'2025-07-16',end:''},
+  {id:'ev-solar',platform:'meta',name:'EV + Solar',serviceWords:'solar',sourceWords:META_SRC,adWords:'solar',expenseWords:'',start:'2026-11-05',end:''},
+  {id:'ev',platform:'meta',name:'EV chargers',serviceWords:'ev, charger',sourceWords:META_SRC,adWords:'ev, charger, -solar',expenseWords:'',start:'2026-07-19',end:''},
+  {id:'cctv',platform:'meta',name:'CCTV + Alarm',serviceWords:'cctv, security, alarm, camera',sourceWords:META_SRC,adWords:'cctv, security, alarm',expenseWords:'',start:'2026-09-02',end:''},
+  {id:'wifi',platform:'meta',name:'Wi-Fi & networking',serviceWords:'wi-fi, wifi, network',sourceWords:META_SRC,adWords:'wifi, wi-fi',expenseWords:'',start:'2026-10-16',end:''},
+  // ---- Google Ads ----
+  {id:'g-floating',platform:'google',name:'Floating cabinet + TV mount',serviceWords:'cabinet, floating',sourceWords:GOOGLE_SRC,adWords:'floating',expenseWords:'',start:'2026-11-27',end:''},
+  {id:'g-tv',platform:'google',name:'TV feature wall',serviceWords:'tv, wall mount, mounting',sourceWords:GOOGLE_SRC,adWords:'tv, -floating',expenseWords:'',start:'2026-10-20',end:''},
+  {id:'g-cctv',platform:'google',name:'CCTV + Alarm',serviceWords:'cctv, security, alarm, camera',sourceWords:GOOGLE_SRC,adWords:'cctv, alarm',expenseWords:'',start:'2026-11-18',end:''},
+  {id:'starlink',platform:'google',name:'Starlink installation',serviceWords:'starlink, satellite',sourceWords:'-referral, -repeat',adWords:'starlink',expenseWords:'',start:'2026-06-05',end:''},
+  {id:'google-general',platform:'google',name:'General search + suburbs',serviceWords:'',sourceWords:GOOGLE_SRC,adWords:'sme, springfield lakes, greenslopes',expenseWords:'',start:'2026-06-16',end:'2026-08-24'},
 ];
 function campaigns(){   // your saved list + any built-in campaign you haven't deleted
-  const saved=Array.isArray(DB.settings.campaigns)?DB.settings.campaigns:[], gone=DB.settings.campaignsRemoved||[];
+  const saved=(Array.isArray(DB.settings.campaigns)?DB.settings.campaigns:[]).filter(c=>!['tv-reception','awareness'].includes(c.id)), gone=DB.settings.campaignsRemoved||[];
   const add=DEFAULT_CAMPAIGNS.filter(d=>!saved.some(c=>c.id===d.id)&&!gone.includes(d.id));
   if(!saved.length) return add;
   // keep built-in order position: built-ins first (so specific matches like 'floating' win), then your own
@@ -866,10 +873,10 @@ function mktRows(){
   // synced ad spend (Windsor): match by the platform's campaign name
   rows.forEach(r=>{ if(!r.c.adWords) return; r.synced=true;
     DB.adSpend.forEach(a=>{ if(from&&a.date<from) return; if(r.c.start&&a.date<r.c.start) return; if(r.c.end&&a.date>r.c.end) return;
-      if(wordsHit(a.campaign,r.c.adWords)) r.spend+=a.spend*AD_GST; }); });
+      if(adMatch(r.c,a)) r.spend+=a.spend*AD_GST; }); });
   const unassigned=DB.expenses.filter(e=>e.category==='Marketing'&&(!from||(e.date||'')>=from)&&!campaignForExpense(e));
   const adCamps=campaigns().filter(c=>c.adWords);
-  const loose={}; DB.adSpend.forEach(a=>{ if(from&&a.date<from) return; if(!adCamps.some(c=>wordsHit(a.campaign,c.adWords))) loose[a.campaign]=(loose[a.campaign]||0)+a.spend*AD_GST; });
+  const loose={}; DB.adSpend.forEach(a=>{ if(from&&a.date<from) return; if(!adCamps.some(c=>adMatch(c,a))&&!wordsHit(a.campaign,IGNORED_ADS)) loose[a.campaign]=(loose[a.campaign]||0)+a.spend*AD_GST; });
   return {rows,organic:Object.values(organic).sort((a,b)=>b.leads-a.leads),unassigned,loose};
 }
 function mktCalc(r){
@@ -906,7 +913,8 @@ function mktHtml(){
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><div class="seg">${seg}</div><button class="btn ghost sm" onclick="openCampaigns()">⚙ Campaigns</button></div></div>
     ${campaigns().length?'':`<div class="hint" style="margin-bottom:10px">Add your first paid campaign (e.g. “Meta — TV wall mounts”) with ⚙ Campaigns to see spend, cost per lead and profit after ads.</div>`}
     <div class="mkt-wrap"><table class="mkt">${head}<tbody>
-      ${rows.map(r=>mktRowHtml(r)).join('')}
+      ${rows.filter(r=>r.c.platform!=='google').map(r=>mktRowHtml(r)).join('')}
+      ${rows.some(r=>r.c.platform==='google')?`<tr class="mkt-sep"><td colspan="12">Google campaigns</td></tr>`+rows.filter(r=>r.c.platform==='google').map(r=>mktRowHtml(r)).join(''):''}
       ${organic.length?`<tr class="mkt-sep"><td colspan="12">Other leads (no ad spend)</td></tr>`+organic.map(r=>mktRowHtml(r,'organic')).join(''):''}
       ${mktRowHtml(tot,'mkt-total')}
     </tbody></table></div>
@@ -921,7 +929,7 @@ function openCampaigns(){
   modal('Ad campaigns',`
     <div class="hint" style="margin-bottom:10px">A campaign is anything you pay for to get leads. Leads are matched by the words in their service, and marketing expenses by words in their description — or pick the campaign by hand on the lead / expense.</div>
     ${list.length?list.map(c=>`<div style="display:flex;justify-content:space-between;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px">
-      <div><div class="t-name">${esc(c.name)}</div><div class="muted" style="font-size:11.5px">Leads: ${esc(c.serviceWords||'any service')}${c.sourceWords?' · from '+esc(c.sourceWords):''} · Spend: ${c.adWords?'ads named “'+esc(c.adWords)+'”':esc(c.expenseWords||'picked by hand')}${c.start?' · from '+fmtDate(c.start):''}${c.end?' to '+fmtDate(c.end):''}</div></div>
+      <div><div class="t-name">${c.platform==='google'?'<span class="badge gray" style="margin-right:6px">Google</span>':(c.platform==='meta'?'<span class="badge purple" style="margin-right:6px">Meta</span>':'')}${esc(c.name)}</div><div class="muted" style="font-size:11.5px">Leads: ${esc(c.serviceWords||'any service')}${c.sourceWords?' · from '+esc(c.sourceWords):''} · Spend: ${c.adWords?'ads named “'+esc(c.adWords)+'”':esc(c.expenseWords||'picked by hand')}${c.start?' · from '+fmtDate(c.start):''}${c.end?' to '+fmtDate(c.end):''}</div></div>
       <div style="white-space:nowrap"><button class="btn line sm" onclick="editCampaign('${c.id}')">Edit</button></div></div>`).join(''):'<div class="muted" style="margin-bottom:10px">No campaigns yet.</div>'}`,
     [{label:'+ Add campaign',cls:'btn',act:()=>editCampaign(null)}]);
 }
@@ -929,6 +937,7 @@ function editCampaign(id){
   const c=id?campaigns().find(x=>x.id===id):{name:'',serviceWords:'',sourceWords:'',expenseWords:'',start:'',end:''};
   modal(id?'Edit campaign':'New campaign',`<div class="frow">
     <div class="field full"><label>Name</label><input id="cp_name" value="${esc(c.name)}" placeholder="e.g. Meta — TV wall mounts"></div>
+    <div class="field full"><label>Platform</label><select id="cp_plat">${[['meta','Meta (Facebook / Instagram)'],['google','Google Ads'],['','Other / offline']].map(([v,l])=>`<option value="${v}" ${(c.platform||'')===v?'selected':''}>${l}</option>`).join('')}</select></div>
     <div class="field full"><label>Lead service words <span class="hint">(comma separated — a lead counts if its service contains any)</span></label><input id="cp_svc" value="${esc(c.serviceWords)}" placeholder="e.g. tv, mount"></div>
     <div class="field full"><label>Only leads that came from <span class="hint">(optional, e.g. website, facebook)</span></label><input id="cp_src" value="${esc(c.sourceWords)}" placeholder="blank = any source"></div>
     <div class="field full"><label>Ad platform campaign name contains <span class="hint">(synced from Meta/Google via Windsor — put a dash in front to exclude, e.g. “tv, -floating”)</span></label><input id="cp_ad" value="${esc(c.adWords||'')}" placeholder="e.g. tv mount">${adCampaignNames()}</div>
@@ -943,7 +952,7 @@ function editCampaign(id){
       await saveCampaigns(); }}]:[]),
     {label:'Save',cls:'btn',act:async()=>{
       const name=val('cp_name').trim(); if(!name) return toast('Give it a name');
-      const obj={id:id||uid(),name,serviceWords:val('cp_svc').trim(),sourceWords:val('cp_src').trim(),expenseWords:val('cp_exp').trim(),adWords:val('cp_ad').trim(),noLeads:!!(document.getElementById('cp_noleads')||{}).checked,start:val('cp_start'),end:val('cp_end')};
+      const obj={id:id||uid(),platform:val('cp_plat'),name,serviceWords:val('cp_svc').trim(),sourceWords:val('cp_src').trim(),expenseWords:val('cp_exp').trim(),adWords:val('cp_ad').trim(),noLeads:!!(document.getElementById('cp_noleads')||{}).checked,start:val('cp_start'),end:val('cp_end')};
       DB.settings.campaigns=id?campaigns().map(x=>x.id===id?obj:x):campaigns().concat(obj); await saveCampaigns(); }}]);
 }
 function adCampaignNames(){
