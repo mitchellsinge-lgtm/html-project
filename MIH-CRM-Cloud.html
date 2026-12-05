@@ -2,7 +2,6 @@
 <html lang="en-AU">
 <head>
 <meta charset="UTF-8">
-<meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MIH CRM — Cloud</title>
 <link rel="icon" type="image/png" href="milogo.png">
@@ -309,9 +308,28 @@ table.inv-items td{padding:9px 12px;border-bottom:1px solid #eee;font-size:12px}
   .mobilenav button{flex:1;background:0;border:0;color:#9c95bb;display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 2px;font-size:10px;font-weight:600;cursor:pointer}
   .mobilenav button.active{color:#fff}
   .mobilenav .ic{font-size:18px;line-height:1}
+  body .toast{bottom:auto;top:calc(76px + env(safe-area-inset-top));max-width:calc(100vw - 32px);text-align:center}
   .mobilenav button.active .ic{color:var(--accent)}
 }
-.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 20px;border-radius:10px;font-size:13px;font-weight:500;box-shadow:var(--shadow-lg);z-index:600;animation:pop .2s}
+.mkt-wrap{overflow-x:auto}
+table.mkt{min-width:980px}
+table.mkt th,table.mkt td{white-space:nowrap}
+table.mkt .r{text-align:right}
+table.mkt tr.organic td{color:var(--muted)}
+table.mkt tr.organic td .t-name{color:var(--ink)}
+table.mkt tr.mkt-total td{border-top:2px solid var(--line-strong);font-weight:700;background:#faf9fd}
+table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);background:#faf9fd}
+@media(max-width:860px){
+  table.mkt{min-width:0}
+  #content table.mkt tr:not(.mkt-sep){display:grid;grid-template-columns:1fr 1fr;column-gap:4px;padding:4px 0 8px}
+  #content table.mkt td[data-l=""]{grid-column:1/-1}
+  #content table.mkt td[data-l]{display:flex;justify-content:space-between;gap:8px;padding:3px 12px;font-size:12.5px}
+  #content table.mkt td[data-l]:not([data-l=""])::before{content:attr(data-l);color:var(--muted);font-size:12px;font-weight:500}
+  #content table.mkt td[data-l=""]{padding-top:10px}
+  #content table.mkt tr.mkt-sep{border:0;background:none;margin:14px 0 6px}
+  body .updbar{bottom:auto;top:calc(76px + env(safe-area-inset-top))}
+}
+.toast{position:fixed;pointer-events:none;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 20px;border-radius:10px;font-size:13px;font-weight:500;box-shadow:var(--shadow-lg);z-index:600;animation:pop .2s}
 .updbar{position:fixed;left:50%;transform:translateX(-50%);bottom:88px;z-index:700;background:var(--primary);color:#fff;padding:10px 14px 10px 18px;border-radius:30px;box-shadow:var(--shadow-lg);display:flex;align-items:center;gap:12px;font-size:13px;font-weight:600;animation:pop .2s}
 .updbar button{background:#fff;color:var(--primary);border:0;border-radius:20px;padding:7px 14px;font-weight:700;cursor:pointer}
 .loading{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:400;color:var(--muted);font-size:14px}
@@ -376,7 +394,7 @@ table.inv-items td{padding:9px 12px;border-bottom:1px solid #eee;font-size:12px}
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.04-56';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.05-63';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -573,14 +591,14 @@ const rowToCust=r=>({id:r.id,name:r.name,contact:r.contact,phone:r.phone,email:r
 const custToRow=c=>({id:c.id,name:c.name,contact:c.contact,phone:c.phone,email:c.email,abn:c.abn,address:c.address,notes:c.notes,archived:!!c.archived,owner_id:c.ownerId,owner_name:c.ownerName,updated_at:new Date().toISOString()});
 const rowToJob=r=>({id:r.id,title:r.title,customerId:r.customer_id,date:r.date,time:r.time,duration:Number(r.duration)||2,status:r.status,notes:r.notes,value:(r.value!=null?Number(r.value):null),
   stage:r.stage||(r.status==='done'?'done':'booked'),suburb:r.suburb||'',service:r.service||'',leadSource:r.lead_source||'',createdAt:r.created_at||null,
-  followupDate:r.followup_date||null,followupDone:r.followup_done===true,leadEmailId:r.lead_email_id||'',chaseCount:Number(r.chase_count)||0,lastChasedAt:r.last_chased_at||null,openedAt:r.opened_at||null,remindAt:r.remind_at||null,remindSent:r.remind_sent===true,
+  followupDate:r.followup_date||null,followupDone:r.followup_done===true,leadEmailId:r.lead_email_id||'',chaseCount:Number(r.chase_count)||0,lastChasedAt:r.last_chased_at||null,openedAt:r.opened_at||null,campaignId:r.campaign_id||'',remindAt:r.remind_at||null,remindSent:r.remind_sent===true,
   googleEventId:r.google_event_id,calendarId:r.calendar_id,source:r.source,ownerId:r.owner_id,ownerName:r.owner_name});
 const jobToRow=j=>({id:j.id,title:j.title,customer_id:j.customerId||null,date:j.date||null,time:j.time||null,duration:j.duration||2,status:j.status,notes:j.notes,value:(j.value!=null&&j.value!==''?Number(j.value):null),
   stage:j.stage||'booked',suburb:j.suburb||null,service:j.service||null,lead_source:j.leadSource||null,
-  followup_date:j.followupDate||null,followup_done:!!j.followupDone,lead_email_id:j.leadEmailId||null,chase_count:j.chaseCount||0,last_chased_at:j.lastChasedAt||null,opened_at:j.openedAt||null,remind_at:j.remindAt||null,remind_sent:!!j.remindSent,
+  followup_date:j.followupDate||null,followup_done:!!j.followupDone,lead_email_id:j.leadEmailId||null,chase_count:j.chaseCount||0,last_chased_at:j.lastChasedAt||null,opened_at:j.openedAt||null,campaign_id:j.campaignId||null,remind_at:j.remindAt||null,remind_sent:!!j.remindSent,
   google_event_id:j.googleEventId||null,calendar_id:j.calendarId||null,source:j.source||'local',owner_id:j.ownerId,owner_name:j.ownerName,updated_at:new Date().toISOString()});
-const rowToExp=r=>({id:r.id,jobId:r.job_id,invoiceId:r.invoice_id||'',date:r.date,category:r.category,description:r.description,amount:Number(r.amount)||0,gstInc:r.gst_inc!==false,recurring:r.recurring||'',receiptPath:r.receipt_path||'',shared:r.shared===true,paidBy:r.paid_by||'',payStatus:r.pay_status||(r.shared===true?'owed':'paid'),reimbursedAt:r.reimbursed_at||null,paidFrom:r.paid_from||'',importRef:r.import_ref||'',ownerId:r.owner_id,ownerName:r.owner_name});
-const expToRow=e=>({id:e.id,job_id:e.jobId||null,invoice_id:e.invoiceId||null,date:e.date||null,category:e.category,description:e.description,amount:e.amount||0,gst_inc:e.gstInc!==false,recurring:e.recurring||null,receipt_path:e.receiptPath||null,shared:!!e.shared,paid_by:e.paidBy||null,pay_status:e.payStatus||'paid',reimbursed_at:e.reimbursedAt||null,paid_from:e.paidFrom||null,import_ref:e.importRef||null,owner_id:e.ownerId,owner_name:e.ownerName,updated_at:new Date().toISOString()});
+const rowToExp=r=>({id:r.id,jobId:r.job_id,invoiceId:r.invoice_id||'',date:r.date,category:r.category,description:r.description,amount:Number(r.amount)||0,gstInc:r.gst_inc!==false,recurring:r.recurring||'',receiptPath:r.receipt_path||'',shared:r.shared===true,paidBy:r.paid_by||'',payStatus:r.pay_status||(r.shared===true?'owed':'paid'),reimbursedAt:r.reimbursed_at||null,paidFrom:r.paid_from||'',importRef:r.import_ref||'',campaignId:r.campaign_id||'',ownerId:r.owner_id,ownerName:r.owner_name});
+const expToRow=e=>({id:e.id,job_id:e.jobId||null,invoice_id:e.invoiceId||null,date:e.date||null,category:e.category,description:e.description,amount:e.amount||0,gst_inc:e.gstInc!==false,recurring:e.recurring||null,receipt_path:e.receiptPath||null,shared:!!e.shared,paid_by:e.paidBy||null,pay_status:e.payStatus||'paid',reimbursed_at:e.reimbursedAt||null,paid_from:e.paidFrom||null,import_ref:e.importRef||null,campaign_id:e.campaignId||null,owner_id:e.ownerId,owner_name:e.ownerName,updated_at:new Date().toISOString()});
 const rowToLoan=r=>({id:r.id,name:r.name,type:r.type||'business',openingBalance:Number(r.opening_balance)||0,notes:r.notes||'',plan:r.plan||null,ownerId:r.owner_id,ownerName:r.owner_name});
 const loanToRow=l=>({id:l.id,name:l.name,type:l.type||'business',opening_balance:l.openingBalance||0,notes:l.notes||'',plan:l.plan||null,owner_id:l.ownerId,owner_name:l.ownerName,updated_at:new Date().toISOString()});
 const rowToLE=r=>({id:r.id,loanId:r.loan_id,date:r.date,kind:r.kind||'repayment',amount:Number(r.amount)||0,note:r.note||'',ownerId:r.owner_id,ownerName:r.owner_name});
@@ -593,6 +611,7 @@ const invToRow=i=>({id:i.id,number:i.number,date:i.date||null,customer_id:i.cust
 async function loadMembers(){
   const {data,error}=await sb.from('members').select('*');
   if(error) throw error; DB.members=data||[];
+  loadAdSpend();
 }
 async function loadAll(){
   const [cs,js,iv,st]=await Promise.all([
@@ -643,7 +662,7 @@ async function upsertCust(c){
 async function upsertJob(j){
   const row=jobToRow(j);
   // tolerate columns that may not be migrated yet
-  const optional=['value','stage','suburb','service','lead_source','followup_date','followup_done','lead_email_id','chase_count','last_chased_at','opened_at','remind_at','remind_sent'];
+  const optional=['value','stage','suburb','service','lead_source','followup_date','followup_done','lead_email_id','chase_count','last_chased_at','opened_at','campaign_id','remind_at','remind_sent'];
   for(let n=0;n<14;n++){
     const {error}=await sb.from('jobs').upsert(row);
     if(!error) return;
@@ -655,7 +674,7 @@ async function upsertJob(j){
   throw new Error('Job save failed (schema)');
 }
 async function upsertExp(e){
-  const row=expToRow(e); const optional=['shared','paid_by','invoice_id','pay_status','reimbursed_at','paid_from','import_ref'];
+  const row=expToRow(e); const optional=['shared','paid_by','invoice_id','pay_status','reimbursed_at','paid_from','import_ref','campaign_id'];
   for(let n=0;n<8;n++){ const {error}=await sb.from('expenses').upsert(row); if(!error) return;
     const miss=optional.find(c=>(c in row)&&(error.message||'').includes(c)); if(miss){ delete row[miss]; continue; } throw error; }
   throw new Error('Expense save failed (schema)');
@@ -750,11 +769,202 @@ function viewDashboard(){
         </tr>`).join('')}</tbody></table>`:emptyState('▣','No invoices yet','Generate your first MIH invoice.')}
     </div>
   </div>
+  <div class="card pad" id="mktCard" style="margin-top:18px">${mktHtml()}</div>
   <div class="card pad" style="margin-top:18px">
     <div class="section-head"><h2>Sent invoices</h2><span class="muted" style="font-size:12px">${sentInvoices().length} sent</span></div>
     ${sentInvoicesHtml()}
   </div>`;
 }
+/* =====================================================================
+   MARKETING — what each paid campaign brings in (leads → jobs → profit after ads)
+   Modelled on ServiceTitan's marketing scorecard: spend, leads, cost per lead,
+   booking rate, cost per job, revenue, ROI.
+   ===================================================================== */
+let mktRange='90';
+DB.adSpend=[];
+// daily spend rows synced by Windsor.ai — optional, the table may not exist yet
+async function loadAdSpend(){
+  try{ const {data,error}=await sb.from('ad_spend').select('*').gte('date',addDaysISO(-800)).limit(20000);
+    if(error) return; DB.adSpend=(data||[]).map(r=>({date:String(r.date||'').slice(0,10),source:r.datasource||r.source||'',campaign:r.campaign||r.campaign_name||'',spend:Number(r.spend)||0}));
+    const c=document.getElementById('mktCard'); if(c) c.innerHTML=mktHtml();
+  }catch(e){}
+}
+const platformOf=src=>/google/i.test(src||'')?'google':(/facebook|meta|instagram/i.test(src||'')?'meta':'');
+// small old campaigns left off the dashboard (under $100 all time) — not flagged as unmatched spend
+const IGNORED_ADS='reception, issues with your tv, awareness';
+function adMatch(c,a){ return !!c.adWords&&(!c.platform||platformOf(a.source)===c.platform)&&wordsHit(a.campaign,c.adWords); }
+const AD_GST=1.1;   // Meta & Google add 10% GST to Australian ad bills; the CRM shows money inc. GST
+// starts with your current Meta TV campaign until you save your own list
+// Meta campaigns get website / Facebook leads; Google campaigns get leads whose source is Google. Word-of-mouth never counts.
+const META_SRC='-referral, -repeat, -google', GOOGLE_SRC='google';
+const DEFAULT_CAMPAIGNS=[
+  // ---- Meta (Facebook / Instagram) ----
+  {id:'floating-cabinet',platform:'meta',name:'Floating cabinet + TV mount',serviceWords:'cabinet, floating',sourceWords:META_SRC,adWords:'floating',expenseWords:'',start:'2026-11-26',end:''},
+  {id:'meta-tv',platform:'meta',name:'TV wall mounting',serviceWords:'tv, wall mount, mounting',sourceWords:META_SRC,adWords:'tv, wall mount, -floating, -reception, -issues with your tv',expenseWords:'facebk, facebook, meta',start:'2025-07-16',end:''},
+  {id:'ev-solar',platform:'meta',name:'EV + Solar',serviceWords:'solar',sourceWords:META_SRC,adWords:'solar',expenseWords:'',start:'2026-11-05',end:''},
+  {id:'ev',platform:'meta',name:'EV chargers',serviceWords:'ev, charger',sourceWords:META_SRC,adWords:'ev, charger, -solar',expenseWords:'',start:'2026-07-19',end:''},
+  {id:'cctv',platform:'meta',name:'CCTV + Alarm',serviceWords:'cctv, security, alarm, camera',sourceWords:META_SRC,adWords:'cctv, security, alarm',expenseWords:'',start:'2026-09-02',end:''},
+  {id:'wifi',platform:'meta',name:'Wi-Fi & networking',serviceWords:'wi-fi, wifi, network',sourceWords:META_SRC,adWords:'wifi, wi-fi',expenseWords:'',start:'2026-10-16',end:''},
+  // ---- Google Ads ----
+  {id:'g-floating',platform:'google',name:'Floating cabinet + TV mount',serviceWords:'cabinet, floating',sourceWords:GOOGLE_SRC,adWords:'floating',expenseWords:'',start:'2026-11-27',end:''},
+  {id:'g-tv',platform:'google',name:'TV feature wall',serviceWords:'tv, wall mount, mounting',sourceWords:GOOGLE_SRC,adWords:'tv, -floating',expenseWords:'',start:'2026-10-20',end:''},
+  {id:'g-cctv',platform:'google',name:'CCTV + Alarm',serviceWords:'cctv, security, alarm, camera',sourceWords:GOOGLE_SRC,adWords:'cctv, alarm',expenseWords:'',start:'2026-11-18',end:''},
+  {id:'starlink',platform:'google',name:'Starlink installation',serviceWords:'starlink, satellite',sourceWords:'-referral, -repeat',adWords:'starlink',expenseWords:'',start:'2026-06-05',end:''},
+  {id:'google-general',platform:'google',name:'General search + suburbs',serviceWords:'',sourceWords:GOOGLE_SRC,adWords:'sme, springfield lakes, greenslopes',expenseWords:'',start:'2026-06-16',end:'2026-08-24'},
+];
+function campaigns(){   // your saved list + any built-in campaign you haven't deleted
+  const saved=(Array.isArray(DB.settings.campaigns)?DB.settings.campaigns:[]).filter(c=>!['tv-reception','awareness'].includes(c.id)), gone=DB.settings.campaignsRemoved||[];
+  const add=DEFAULT_CAMPAIGNS.filter(d=>!saved.some(c=>c.id===d.id)&&!gone.includes(d.id));
+  if(!saved.length) return add;
+  // keep built-in order position: built-ins first (so specific matches like 'floating' win), then your own
+  return [...DEFAULT_CAMPAIGNS.map(d=>saved.find(c=>c.id===d.id)||add.find(c=>c.id===d.id)).filter(Boolean),...saved.filter(c=>!DEFAULT_CAMPAIGNS.some(d=>d.id===c.id))];
+}
+function wordsHit(text,words){   // word-start match: 'tv' hits 'TV mounting' not 'CCTV'; '-word' excludes
+  const all=String(words||'').toLowerCase().split(/[,|]/).map(x=>x.trim()).filter(Boolean); if(!all.length) return true;
+  const t=' '+String(text||'').toLowerCase().replace(/\s+/g,' '), has=x=>new RegExp('[^a-z0-9]'+x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+(x.length<=3?'s?(?![a-z0-9])':'')).test(t);   // short words ('ev','tv') must be whole words
+  const neg=all.filter(x=>x[0]==='-').map(x=>x.slice(1).trim()).filter(Boolean), pos=all.filter(x=>x[0]!=='-');
+  if(neg.some(has)) return false; return !pos.length||pos.some(has);
+}
+function campaignForLead(j){
+  if(j.campaignId==='none') return null;
+  if(j.campaignId){ const c=campaigns().find(x=>x.id===j.campaignId); if(c) return c; }
+  const d=(j.createdAt||'').slice(0,10);
+  return campaigns().find(c=>!c.noLeads&&wordsHit((j.service||'')+' '+(j.title||''),c.serviceWords)&&wordsHit(j.leadSource,c.sourceWords)
+    &&(!c.start||!d||d>=c.start)&&(!c.end||!d||d<=c.end))||null;
+}
+function campaignForExpense(e){
+  if(e.category!=='Marketing') return null;
+  if(e.campaignId) return campaigns().find(x=>x.id===e.campaignId)||null;
+  const hits=campaigns().filter(c=>c.expenseWords&&wordsHit(e.description,c.expenseWords));
+  return hits.length===1?hits[0]:null;   // ambiguous bills (e.g. one Meta charge for two campaigns) need picking by hand
+}
+function mktFrom(){ if(mktRange==='all') return ''; if(mktRange==='year') return todayISO().slice(0,4)+'-01-01'; return addDaysISO(-Number(mktRange)); }
+function leadWon(j){ return !!(j.date||j.stage==='booked'||j.stage==='done'||j.status==='done'||DB.invoices.some(i=>i.jobId===j.id&&i.type!=='quote')); }
+/* revenue + job costs for one enquiry (refund lines already net off inside invTotal) */
+function jobMoney(j,unlinked){
+  const invs=DB.invoices.filter(i=>i.type!=='quote'&&i.status!=='draft'&&(i.jobId===j.id||(unlinked[i.id]===j.id)));
+  const ids=new Set(invs.map(i=>i.id));
+  const costs=DB.expenses.filter(e=>e.category!=='Marketing'&&(e.jobId===j.id||(e.invoiceId&&ids.has(e.invoiceId)))).reduce((s,e)=>s+e.amount,0);
+  return {rev:invs.reduce((s,i)=>s+invTotal(i),0),costs};
+}
+/* invoices with no job link go to that customer's latest enquiry before the invoice date */
+function unlinkedInvoiceMap(){
+  const map={}, enq=DB.jobs.filter(j=>j.createdAt&&j.customerId);
+  DB.invoices.filter(i=>i.type!=='quote'&&!i.jobId&&i.customerId).forEach(i=>{
+    const c=enq.filter(j=>j.customerId===i.customerId&&(j.createdAt||'').slice(0,10)<=(i.date||'9999')).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
+    if(c) map[i.id]=c.id;
+  });
+  return map;
+}
+function mktRows(){
+  const from=mktFrom(), un=unlinkedInvoiceMap();
+  const enquiries=DB.jobs.filter(j=>j.createdAt&&(j.leadSource||['lead','quoted','lost'].includes(j.stage)||j.chaseCount>0)&&(!from||j.createdAt.slice(0,10)>=from));   // real enquiries only, not jobs booked straight into the calendar
+  const blank=(name,extra)=>Object.assign({name,spend:0,leads:0,quoted:0,won:0,rev:0,costs:0},extra||{});
+  const rows=campaigns().map(c=>blank(c.name,{c}));
+  const organic={};
+  enquiries.forEach(j=>{
+    const c=campaignForLead(j); let r;
+    if(c) r=rows.find(x=>x.c.id===c.id);
+    else { const k=j.leadSource||'Other'; r=organic[k]||(organic[k]=blank(k,{organic:true})); }
+    r.leads++; if(j.stage==='quoted'||DB.invoices.some(i=>i.jobId===j.id&&i.type==='quote')) r.quoted++;
+    if(leadWon(j)){ r.won++; const m=jobMoney(j,un); r.rev+=m.rev; r.costs+=m.costs; }
+  });
+  DB.expenses.forEach(e=>{ if(from&&(e.date||'')<from) return; const c=campaignForExpense(e); if(c&&!c.adWords){ const r=rows.find(x=>x.c.id===c.id); if(r) r.spend+=e.amount; } });
+  // synced ad spend (Windsor): match by the platform's campaign name
+  rows.forEach(r=>{ if(!r.c.adWords) return; r.synced=true;
+    DB.adSpend.forEach(a=>{ if(from&&a.date<from) return; if(r.c.start&&a.date<r.c.start) return; if(r.c.end&&a.date>r.c.end) return;
+      if(adMatch(r.c,a)) r.spend+=a.spend*AD_GST; }); });
+  const unassigned=DB.expenses.filter(e=>e.category==='Marketing'&&(!from||(e.date||'')>=from)&&!campaignForExpense(e));
+  const adCamps=campaigns().filter(c=>c.adWords);
+  const loose={}; DB.adSpend.forEach(a=>{ if(from&&a.date<from) return; if(!adCamps.some(c=>adMatch(c,a))&&!wordsHit(a.campaign,IGNORED_ADS)) loose[a.campaign]=(loose[a.campaign]||0)+a.spend*AD_GST; });
+  return {rows,organic:Object.values(organic).sort((a,b)=>b.leads-a.leads),unassigned,loose};
+}
+function mktCalc(r){
+  const gp=r.rev-r.costs, net=gp-r.spend;
+  return {cpl:r.leads?r.spend/r.leads:null, win:r.leads?r.won/r.leads:null, cpj:r.won?r.spend/r.won:null,
+    avg:r.won?r.rev/r.won:null, net, ppj:r.won?net/r.won:null, roi:r.spend?net/r.spend:null, roas:r.spend?r.rev/r.spend:null};
+}
+const pct=x=>x==null?'—':Math.round(x*100)+'%';
+const m0=x=>x==null?'—':money(x);
+function mktRowHtml(r,cls){
+  const k=mktCalc(r), good=k.net>=0;
+  return `<tr class="${cls||''}">
+    <td data-l=""><div class="t-name">${esc(r.name)}</div>${r.c?`<div class="muted" style="font-size:11px">${r.synced?'⟳ ad data · ':''}${esc(r.c.serviceWords||'all services')}${r.c.sourceWords?' · '+esc(r.c.sourceWords):''}</div>`:(r.organic?'<div class="muted" style="font-size:11px">no ad spend</div>':'')}</td>
+    <td data-l="Ad spend" class="r">${r.organic?'—':money(r.spend)}</td>
+    <td data-l="Leads" class="r">${r.leads}</td>
+    <td data-l="Cost / lead" class="r">${r.organic?'—':m0(k.cpl)}</td>
+    <td data-l="Jobs won" class="r">${r.won}</td>
+    <td data-l="Win rate" class="r">${pct(k.win)}</td>
+    <td data-l="Cost / job" class="r">${r.organic?'—':m0(k.cpj)}</td>
+    <td data-l="Revenue" class="r">${money(r.rev)}</td>
+    <td data-l="Job costs" class="r">${money(r.costs)}</td>
+    <td data-l="Profit after ads" class="r t-name" style="color:${good?'var(--ok)':'var(--danger)'}">${money(k.net)}</td>
+    <td data-l="Profit / job" class="r">${m0(k.ppj)}</td>
+    <td data-l="ROI" class="r"><span class="badge ${k.roi==null?'gray':(k.roi>=0?'green':'red')}">${k.roi==null?'—':pct(k.roi)}</span></td>
+  </tr>`;
+}
+function mktHtml(){
+  const {rows,organic,unassigned,loose}=mktRows(); const looseList=Object.entries(loose||{}).filter(x=>x[1]>=1);
+  const tot=[...rows,...organic].reduce((t,r)=>{ ['spend','leads','quoted','won','rev','costs'].forEach(k=>t[k]+=r[k]); return t; },{name:'All leads',spend:0,leads:0,quoted:0,won:0,rev:0,costs:0});
+  const seg=[['30','30 days'],['90','90 days'],['year','This year'],['all','All time']].map(([v,l])=>`<button class="${mktRange===v?'on':''}" onclick="mktRange='${v}';document.getElementById('mktCard').innerHTML=mktHtml()">${l}</button>`).join('');
+  const head=`<thead><tr><th>Campaign / source</th><th class="r">Ad spend</th><th class="r">Leads</th><th class="r">Cost / lead</th><th class="r">Jobs won</th><th class="r">Win rate</th><th class="r">Cost / job</th><th class="r">Revenue</th><th class="r">Job costs</th><th class="r">Profit after ads</th><th class="r">Profit / job</th><th class="r">ROI</th></tr></thead>`;
+  const unSum=unassigned.reduce((s,e)=>s+e.amount,0);
+  return `<div class="section-head"><h2>Marketing — what each ad earns</h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><div class="seg">${seg}</div><button class="btn ghost sm" onclick="openCampaigns()">⚙ Campaigns</button></div></div>
+    ${campaigns().length?'':`<div class="hint" style="margin-bottom:10px">Add your first paid campaign (e.g. “Meta — TV wall mounts”) with ⚙ Campaigns to see spend, cost per lead and profit after ads.</div>`}
+    <div class="mkt-wrap"><table class="mkt">${head}<tbody>
+      ${rows.filter(r=>r.c.platform!=='google').map(r=>mktRowHtml(r)).join('')}
+      ${rows.some(r=>r.c.platform==='google')?`<tr class="mkt-sep"><td colspan="12">Google campaigns</td></tr>`+rows.filter(r=>r.c.platform==='google').map(r=>mktRowHtml(r)).join(''):''}
+      ${organic.length?`<tr class="mkt-sep"><td colspan="12">Other leads (no ad spend)</td></tr>`+organic.map(r=>mktRowHtml(r,'organic')).join(''):''}
+      ${mktRowHtml(tot,'mkt-total')}
+    </tbody></table></div>
+    ${unassigned.length?`<div class="hint" style="margin-top:8px;color:var(--warn)">⚠ ${unassigned.length} marketing expense${unassigned.length>1?'s':''} (${money(unSum)}) not linked to a campaign — open them in Financials and pick the campaign, or add a matching word in ⚙ Campaigns.</div>`:''}
+    ${looseList.length?`<div class="hint" style="margin-top:8px;color:var(--warn)">⚠ Ad spend not matched to a campaign: ${looseList.map(([k,v])=>esc(k)+' '+money(v)).join(' · ')}</div>`:''}
+    ${DB.adSpend.length?`<div class="hint" style="margin-top:8px">⟳ Ad spend synced from Meta / Google up to ${fmtDate(DB.adSpend.reduce((m,a)=>a.date>m?a.date:m,''))} (+10% GST).</div>`:''}
+    <div class="hint" style="margin-top:8px">Leads = enquiries created in this period. Won = booked or invoiced. Revenue = sent/paid invoices for those jobs (inc. GST, refunds netted). Job costs = expenses linked to the job or its invoice. Profit after ads = revenue − job costs − ad spend. ROI = profit after ads ÷ ad spend.</div>`;
+}
+/* ---- campaign manager ---- */
+function openCampaigns(){
+  const list=campaigns();
+  modal('Ad campaigns',`
+    <div class="hint" style="margin-bottom:10px">A campaign is anything you pay for to get leads. Leads are matched by the words in their service, and marketing expenses by words in their description — or pick the campaign by hand on the lead / expense.</div>
+    ${list.length?list.map(c=>`<div style="display:flex;justify-content:space-between;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px">
+      <div><div class="t-name">${c.platform==='google'?'<span class="badge gray" style="margin-right:6px">Google</span>':(c.platform==='meta'?'<span class="badge purple" style="margin-right:6px">Meta</span>':'')}${esc(c.name)}</div><div class="muted" style="font-size:11.5px">Leads: ${esc(c.serviceWords||'any service')}${c.sourceWords?' · from '+esc(c.sourceWords):''} · Spend: ${c.adWords?'ads named “'+esc(c.adWords)+'”':esc(c.expenseWords||'picked by hand')}${c.start?' · from '+fmtDate(c.start):''}${c.end?' to '+fmtDate(c.end):''}</div></div>
+      <div style="white-space:nowrap"><button class="btn line sm" onclick="editCampaign('${c.id}')">Edit</button></div></div>`).join(''):'<div class="muted" style="margin-bottom:10px">No campaigns yet.</div>'}`,
+    [{label:'+ Add campaign',cls:'btn',act:()=>editCampaign(null)}]);
+}
+function editCampaign(id){
+  const c=id?campaigns().find(x=>x.id===id):{name:'',serviceWords:'',sourceWords:'',expenseWords:'',start:'',end:''};
+  modal(id?'Edit campaign':'New campaign',`<div class="frow">
+    <div class="field full"><label>Name</label><input id="cp_name" value="${esc(c.name)}" placeholder="e.g. Meta — TV wall mounts"></div>
+    <div class="field full"><label>Platform</label><select id="cp_plat">${[['meta','Meta (Facebook / Instagram)'],['google','Google Ads'],['','Other / offline']].map(([v,l])=>`<option value="${v}" ${(c.platform||'')===v?'selected':''}>${l}</option>`).join('')}</select></div>
+    <div class="field full"><label>Lead service words <span class="hint">(comma separated — a lead counts if its service contains any)</span></label><input id="cp_svc" value="${esc(c.serviceWords)}" placeholder="e.g. tv, mount"></div>
+    <div class="field full"><label>Only leads that came from <span class="hint">(optional, e.g. website, facebook)</span></label><input id="cp_src" value="${esc(c.sourceWords)}" placeholder="blank = any source"></div>
+    <div class="field full"><label>Ad platform campaign name contains <span class="hint">(synced from Meta/Google via Windsor — put a dash in front to exclude, e.g. “tv, -floating”)</span></label><input id="cp_ad" value="${esc(c.adWords||'')}" placeholder="e.g. tv mount">${adCampaignNames()}</div>
+    <div class="field full"><label>Or: marketing expenses whose description contains <span class="hint">(optional)</span></label><input id="cp_exp" value="${esc(c.expenseWords)}" placeholder="e.g. facebook, meta"></div>
+    <div class="field full"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="cp_noleads" ${c.noLeads?'checked':''} style="width:auto"> Awareness only — spend is tracked but no leads are matched to it</label></div>
+    <div class="field"><label>Started</label><input type="date" id="cp_start" value="${esc(c.start)}"></div>
+    <div class="field"><label>Ended <span class="hint">(blank = running)</span></label><input type="date" id="cp_end" value="${esc(c.end)}"></div>
+  </div>`,[
+    ...(id?[{label:'Delete',cls:'btn line',act:async()=>{ if(!confirm('Delete campaign “'+c.name+'”? Leads and expenses stay, they just become unlinked.')) return;
+      DB.settings.campaigns=campaigns().filter(x=>x.id!==id);
+      if(DEFAULT_CAMPAIGNS.some(d=>d.id===id)) DB.settings.campaignsRemoved=(DB.settings.campaignsRemoved||[]).concat(id);
+      await saveCampaigns(); }}]:[]),
+    {label:'Save',cls:'btn',act:async()=>{
+      const name=val('cp_name').trim(); if(!name) return toast('Give it a name');
+      const obj={id:id||uid(),platform:val('cp_plat'),name,serviceWords:val('cp_svc').trim(),sourceWords:val('cp_src').trim(),expenseWords:val('cp_exp').trim(),adWords:val('cp_ad').trim(),noLeads:!!(document.getElementById('cp_noleads')||{}).checked,start:val('cp_start'),end:val('cp_end')};
+      DB.settings.campaigns=id?campaigns().map(x=>x.id===id?obj:x):campaigns().concat(obj); await saveCampaigns(); }}]);
+}
+function adCampaignNames(){
+  if(!DB.adSpend.length) return '<div class="hint" style="margin-top:4px">No ad data synced yet — connect Windsor.ai to fill this in automatically.</div>';
+  const tot={}; DB.adSpend.forEach(a=>{ const k=(a.source?a.source+': ':'')+a.campaign; tot[k]=(tot[k]||0)+a.spend; });
+  return '<div class="hint" style="margin-top:4px">Your ad campaigns: '+Object.entries(tot).sort((a,b)=>b[1]-a[1]).slice(0,12).map(([k,v])=>esc(k)+' ('+money(v)+')').join(' · ')+'</div>';
+}
+async function saveCampaigns(){ try{ await saveSettingsRow(); }catch(e){ return toast('Save failed: '+e.message); } closeModal(); render(); toast('Campaigns saved'); }
+function campaignSelect(id,cur,withAuto){
+  return `<select id="${id}">${withAuto?`<option value="" ${!cur?'selected':''}>Auto (match by service)</option><option value="none" ${cur==='none'?'selected':''}>None — not from an ad</option>`:`<option value="">— not linked —</option>`}${campaigns().map(c=>`<option value="${c.id}" ${cur===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`;
+}
+
 function sentInvoices(){ return mineOnly(DB.invoices).filter(i=>i.type!=='quote' && (i.sentAt||i.status==='sent'||i.status==='paid')).sort((a,b)=>(b.sentAt||b.date||'').localeCompare(a.sentAt||a.date||'')); }
 function fmtSent(iso){ if(!iso) return '—'; const d=new Date(iso); return d.toLocaleString('en-AU',{day:'2-digit',month:'short',year:'2-digit',hour:'2-digit',minute:'2-digit'}); }
 function invDesc(i){ if(i.project) return i.project; const l=(i.lines||[])[0]; return l&&l.desc?l.desc:'Invoice'; }
@@ -1011,6 +1221,7 @@ function openLead(id){
       <div class="field"><label>Suburb</label><input id="l_suburb" value="${esc(j&&j.suburb)}"></div>
       <div class="field"><label>Service</label><input id="l_service" list="l_services" value="${esc(j&&j.service)}" placeholder="e.g. EV charger"><datalist id="l_services">${SERVICES.map(s=>`<option value="${esc(s)}">`).join('')}</datalist></div>
       <div class="field"><label>Came from</label><select id="l_source">${srcs.map(s=>`<option ${cur===s?'selected':''}>${esc(s)}</option>`).join('')}</select></div>
+      <div class="field"><label>Ad campaign</label>${campaignSelect('l_camp',j&&j.campaignId,true)}</div>
       <div class="field"><label>Chase up</label>${chasePickerHtml('l_f',7,j&&!j.followupDone?j.followupDate:null)}</div>
       <div class="field full"><label>What they want / notes</label><textarea id="l_notes" rows="4">${esc(j&&j.notes)}</textarea></div>
     </div>
@@ -1037,7 +1248,7 @@ async function saveLead(id){
   }catch(e){ return toast('Could not save contact: '+e.message); }
   const follow=chasePickerValue('l_f');
   const obj={id:id||uid(),title:(service||'Enquiry')+(suburb?' — '+suburb:''),customerId:cust.id,date:null,time:'',duration:2,status:'quote',notes:val('l_notes'),
-    value:ex?ex.value:null,stage:ex?ex.stage:'lead',suburb,service,leadSource:val('l_source'),leadEmailId:ex?ex.leadEmailId:'',
+    value:ex?ex.value:null,stage:ex?ex.stage:'lead',suburb,service,leadSource:val('l_source'),campaignId:val('l_camp'),leadEmailId:ex?ex.leadEmailId:'',
     followupDate:follow||null,followupDone:!follow,
     source:'local',googleEventId:null,calendarId:null,ownerId:ex?ex.ownerId:me.id,ownerName:ex?ex.ownerName:me.name};
   try{ await upsertJob(obj); }catch(e){ return toast('Save failed: '+e.message); }
@@ -2551,6 +2762,7 @@ function openExpense(id,presetJobId,presetDesc,presetInvoiceId){
       <div class="field"><label>Unit price ($)</label><input type="number" inputmode="decimal" step="0.01" id="e_unitprice" placeholder="e.g. 1.81" oninput="expCalcAmount()"></div>
       <div class="field full"><div class="hint" id="e_calcHint" style="margin-top:-6px"></div></div>
       <div class="field"><label>Category</label><select id="e_cat">${catOpts}</select></div>
+      <div class="field" id="e_campRow"><label>Ad campaign <span class="hint">(marketing)</span></label>${campaignSelect('e_camp',e.campaignId,false)}</div>
       <div class="field"><label>GST included?</label><select id="e_gst"><option value="1" ${e.gstInc!==false?'selected':''}>Yes (incl. GST)</option><option value="0" ${e.gstInc===false?'selected':''}>No / N/A</option></select></div>
       <div class="field full"><label>Description</label><input id="e_desc" value="${esc(e.description)}" placeholder="e.g. HDMI cables, wall plates, Bunnings"></div>
       <div class="field"><label>Linked job</label><select id="e_job"><option value="">— general / no job —</option>${jobOpts}</select></div>
@@ -2583,7 +2795,7 @@ function openExpense(id,presetJobId,presetDesc,presetInvoiceId){
           invoiceId: ex?(ex.invoiceId||''):(e.invoiceId||''),
           shared, paidBy: shared?(val('e_paidby')||me.name):'',
           payStatus, reimbursedAt: payStatus==='reimbursed'?((ex&&ex.reimbursedAt)||todayISO()):null,
-          paidFrom: ex?(ex.paidFrom||''):'', importRef: ex?(ex.importRef||''):'',
+          paidFrom: ex?(ex.paidFrom||''):'', importRef: ex?(ex.importRef||''):'', campaignId: val('e_cat')==='Marketing'?val('e_camp'):'',
           ownerId:ex?ex.ownerId:me.id, ownerName:ex?ex.ownerName:me.name};
         try{ await upsertExp(obj); }catch(err){ return toast('Save failed: '+err.message); }
         if(ex) Object.assign(ex,obj); else DB.expenses.push(obj);
