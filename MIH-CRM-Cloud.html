@@ -313,6 +313,9 @@ table.inv-items td{padding:9px 12px;border-bottom:1px solid #eee;font-size:12px}
 }
 .mkt-wrap{overflow-x:auto}
 table.mkt{min-width:980px}
+table.mkt.wk{min-width:720px}
+table.mkt.wk td{vertical-align:middle}
+table.mkt.wk select,table.mkt.wk input{padding:6px 8px;font-size:13px}
 table.mkt th,table.mkt td{white-space:nowrap}
 table.mkt .r{text-align:right}
 table.mkt tr.organic td{color:var(--muted)}
@@ -394,7 +397,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.05-63';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.05-64';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -3217,6 +3220,134 @@ function weeklyTargetsHtml(){
     <div class="hint">Sales = invoices marked paid this week. Profit = those sales less every expense dated this week. The profit target pays both directors (${money(1758)} each), sets aside GST and the loan reserve, and leaves a buffer.</div>
   </div>`;
 }
+/* ---- week by job: what each job made this week, and the week's expenses to tidy up ---- */
+let wkOffset=0;
+function invsForJob(j){ return DB.invoices.filter(i=>i.type!=='quote'&&i.jobId===j.id); }
+function costsFor(jobId,invIds){ return DB.expenses.filter(e=>(jobId&&e.jobId===jobId)||(e.invoiceId&&invIds.includes(e.invoiceId))); }
+function weekJobRows(from,to){
+  const inWk=d=>d&&d>=from&&d<=to, rows=[], seenInv=new Set();
+  DB.jobs.forEach(j=>{
+    const invs=invsForJob(j), paidIn=invs.find(i=>i.status==='paid'&&inWk(i.paidAt||i.completed||i.date));
+    const day=inWk(j.date)?j.date:(paidIn?(paidIn.paidAt||paidIn.completed||paidIn.date):null);
+    if(!day) return;
+    invs.forEach(i=>seenInv.add(i.id));
+    rows.push({day,job:j,invs,paidThisWeek:!!paidIn&&!inWk(j.date)});
+  });
+  // invoices paid this week that aren't linked to a job
+  DB.invoices.filter(i=>i.type!=='quote'&&i.status==='paid'&&!seenInv.has(i.id)&&inWk(i.paidAt||i.completed||i.date))
+    .forEach(i=>rows.push({day:i.paidAt||i.completed||i.date,job:null,invs:[i],paidThisWeek:true}));
+  rows.forEach(r=>{
+    const ids=r.invs.map(i=>i.id);
+    r.rev=r.invs.reduce((s,i)=>s+invTotal(i),0);
+    r.est=!r.invs.length&&r.job&&r.job.value?Number(r.job.value):0;
+    r.costs=costsFor(r.job&&r.job.id,ids).reduce((s,e)=>s+e.amount,0);
+    r.profit=(r.rev||r.est)-r.costs;
+  });
+  return rows.sort((a,b)=>a.day.localeCompare(b.day)||((a.job&&a.job.time)||'').localeCompare((b.job&&b.job.time)||''));
+}
+function dayLabel(iso){ return new Date(iso+'T00:00:00').toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'short'}); }
+function weekBreakdownHtml(){
+  const from=weekStartISO(wkOffset), to=addDaysTo(from,6), inWk=d=>d&&d>=from&&d<=to;
+  const rows=weekJobRows(from,to);
+  const exps=DB.expenses.filter(e=>inWk(e.date)).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const linked=new Set(rows.flatMap(r=>costsFor(r.job&&r.job.id,r.invs.map(i=>i.id)).map(e=>e.id)));
+  const general=exps.filter(e=>!e.jobId&&!e.invoiceId);
+  const tRev=rows.reduce((s,r)=>s+r.rev,0), tCost=rows.reduce((s,r)=>s+r.costs,0), tGen=general.reduce((s,e)=>s+e.amount,0);
+  const nav=`<div style="display:flex;gap:6px;align-items:center">
+      <button class="btn line sm" onclick="wkOffset--;wkRerender()">‹ Prev</button>
+      ${wkOffset?`<button class="btn ghost sm" onclick="wkOffset=0;wkRerender()">This week</button>`:''}
+      <button class="btn line sm" onclick="wkOffset++;wkRerender()" ${wkOffset>=0?'disabled':''}>Next ›</button></div>`;
+  let lastDay='', body='';
+  rows.forEach(r=>{
+    if(r.day!==lastDay){ lastDay=r.day; body+=`<tr class="mkt-sep"><td colspan="6">${esc(dayLabel(r.day))}</td></tr>`; }
+    const j=r.job, inv=r.invs[0], ids=r.invs.map(i=>i.id);
+    const name=j?(custName(j.customerId)!=='—'?custName(j.customerId):j.title):custName(inv.customerId);
+    const margin=(r.rev||r.est)?Math.round(r.profit/(r.rev||r.est)*100):null;
+    body+=`<tr>
+      <td data-l=""><div class="t-name" style="cursor:pointer" onclick="${j?`openJob('${j.id}')`:`previewInvoice('${inv.id}')`}">${esc(name)}</div><div class="muted" style="font-size:11.5px">${esc(j?j.title:invDesc(inv))}${j&&j.time?' · '+esc(j.time):''}${r.paidThisWeek?' · <b>paid this week</b>':''}</div></td>
+      <td data-l="Invoice">${r.invs.length?r.invs.map(i=>`<a href="#" onclick="previewInvoice('${i.id}');return false">${esc(i.number)}</a> ${invBadge(i.status)}`).join('<br>'):'<span class="muted">not invoiced</span>'}</td>
+      <td data-l="Revenue" class="r">${r.rev?money(r.rev):(r.est?`<span class="muted">${money(r.est)} est.</span>`:'—')}</td>
+      <td data-l="Costs" class="r"><a href="#" onclick="openJobCosts('${j?j.id:''}','${ids.join(',')}');return false">${money(r.costs)}</a></td>
+      <td data-l="Profit" class="r t-name" style="color:${r.profit>=0?'var(--ok)':'var(--danger)'}">${money(r.profit)}${margin!=null?`<div class="muted" style="font-size:11px;font-weight:500">${margin}%</div>`:''}</td>
+      <td data-l="" class="r" style="white-space:nowrap"><button class="btn ghost sm" onclick="wkAddCost('${j?j.id:''}','${!j&&inv?inv.id:''}')">+ Cost</button></td>
+    </tr>`;
+  });
+  const jobsTable=rows.length?`<div class="mkt-wrap"><table class="mkt wk"><thead><tr><th>Job</th><th>Invoice</th><th class="r">Revenue</th><th class="r">Costs</th><th class="r">Profit</th><th></th></tr></thead><tbody>
+      ${body}
+      <tr class="mkt-total"><td data-l="">Jobs total</td><td data-l=""></td><td data-l="Revenue" class="r">${money(tRev)}</td><td data-l="Costs" class="r">${money(tCost)}</td><td data-l="Profit" class="r" style="color:${tRev-tCost>=0?'var(--ok)':'var(--danger)'}">${money(tRev-tCost)}</td><td data-l=""></td></tr>
+      <tr class="organic"><td data-l="">Running costs not tied to a job</td><td data-l=""></td><td data-l="" class="r"></td><td data-l="Costs" class="r">${money(tGen)}</td><td data-l="Profit" class="r">${money(-tGen)}</td><td data-l=""></td></tr>
+    </tbody></table></div>`:emptyState('▤','No jobs this week','Booked jobs and invoices paid this week show here.');
+  const expRows=exps.map(e=>{
+    const lj=e.jobId||(e.invoiceId?((DB.invoices.find(i=>i.id===e.invoiceId)||{}).jobId||''):'');
+    const needsJob=['Materials','Subcontractor','Tools & Equipment'].includes(e.category)&&!(linked.has(e.id)||e.jobId||e.invoiceId);
+    return `<tr${needsJob?' style="background:#fffbeb"':''}>
+      <td data-l="Date" style="white-space:nowrap">${fmtDate(e.date)}</td>
+      <td data-l=""><div class="t-name" style="cursor:pointer" onclick="openExpense('${e.id}')">${esc(e.description||e.category)}</div><div class="muted" style="font-size:11px">${esc(e.category)}${e.paidFrom?' · '+esc(e.paidFrom):''}</div></td>
+      <td data-l="Job">${expJobSelect(e,lj,rows)}</td>
+      <td data-l="Amount" class="r"><input type="number" step="0.01" inputmode="decimal" value="${e.amount}" style="width:100px;text-align:right" onchange="wkSetAmount('${e.id}',this.value)"></td>
+      <td data-l="" class="r" style="white-space:nowrap"><button class="btn line sm" onclick="splitExpense('${e.id}')">Split</button></td>
+    </tr>`; }).join('');
+  return `<div class="section-head"><h2>Week by job · ${fmtDate(from)} – ${fmtDate(to)}</h2>${nav}</div>
+    ${jobsTable}
+    <h3 style="margin:22px 0 4px;font-size:15px">Expenses this week <span class="muted" style="font-weight:500;font-size:12.5px">${exps.length} · ${money(exps.reduce((s,e)=>s+e.amount,0))}</span></h3>
+    <div class="hint" style="margin-bottom:8px">Pick the job each cost was for, fix an amount, or <b>Split</b> one bill (e.g. a Haymans run) across several jobs. Yellow = materials or labour not linked to a job yet. Changes save straight away.</div>
+    ${exps.length?`<div class="mkt-wrap"><table class="mkt wk"><thead><tr><th>Date</th><th>Expense</th><th>Job</th><th class="r">Amount</th><th></th></tr></thead><tbody>${expRows}</tbody></table></div>`:'<div class="muted">No expenses dated this week.</div>'}`;
+}
+function wkRerender(){ const c=document.getElementById('wkCard'); if(c) c.innerHTML=weekBreakdownHtml(); else rerenderFin(); }
+function jobOptLabel(j){ const n=custName(j.customerId); return (j.date?fmtDate(j.date)+' · ':'')+(n!=='—'?n+' — ':'')+(j.title||''); }
+function expJobSelect(e,cur,rows,id){
+  const near=DB.jobs.filter(j=>j.date&&e.date&&Math.abs((new Date(j.date)-new Date(e.date))/864e5)<=21).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const wkJobs=rows.filter(r=>r.job).map(r=>r.job);
+  const list=[...wkJobs,...near.filter(j=>!wkJobs.includes(j))];
+  if(cur&&!list.some(j=>j.id===cur)){ const cj=DB.jobs.find(j=>j.id===cur); if(cj) list.unshift(cj); }
+  return `<select ${id?`id="${id}"`:`onchange="wkSetJob('${e.id}',this.value)"`} style="max-width:260px"><option value="">— general / no job —</option>${list.map(j=>`<option value="${j.id}" ${j.id===cur?'selected':''}>${esc(jobOptLabel(j))}</option>`).join('')}</select>`;
+}
+async function wkSave(e,changes){
+  const before={...e}; Object.assign(e,changes);
+  try{ await upsertExp(e); }catch(err){ Object.assign(e,before); toast('Save failed: '+err.message); }
+  if(currentView==='financials') viewFinancials(); else wkRerender();   // refresh totals too
+}
+function wkAddCost(jobId,invId){ const j=DB.jobs.find(x=>x.id===jobId); openExpense(null,jobId||'',j?'Materials — '+jobOptLabel(j):'',invId||''); }
+function wkSetJob(id,jobId){ const e=DB.expenses.find(x=>x.id===id); if(e) wkSave(e,{jobId,invoiceId:''}).then(()=>toast(jobId?'Cost linked to job':'Cost set to general')); }
+function wkSetAmount(id,v){ const e=DB.expenses.find(x=>x.id===id), a=Math.round((parseFloat(v)||0)*100)/100; if(e&&a!==e.amount) wkSave(e,{amount:a}).then(()=>toast('Amount updated')); }
+/* split one bill across jobs: each part becomes its own expense, the rest stays on the original */
+function splitExpense(id){
+  const e=DB.expenses.find(x=>x.id===id); if(!e) return;
+  const from=weekStartISO(wkOffset), rows=weekJobRows(from,addDaysTo(from,6));
+  window._split={id,n:2,rows};
+  const line=splitLine;
+  modal('Split '+(e.description||e.category)+' · '+money(e.amount),`
+    <div class="hint" style="margin-bottom:10px">Give each job its share. Whatever is left stays on the original as a general cost.</div>
+    <div id="spLines">${line(0)}${line(1)}</div>
+    <button class="btn ghost sm" onclick="document.getElementById('spLines').insertAdjacentHTML('beforeend',splitLine(window._split.n++))">+ Another job</button>
+    <div class="t-name" style="margin-top:10px" id="spLeft">Left on original: ${money(e.amount)}</div>`,
+    [{label:'Split',cls:'btn',act:()=>doSplit()}]);
+}
+function splitLine(k){ const e=DB.expenses.find(x=>x.id===window._split.id);
+  return `<div class="frow" style="margin-bottom:6px"><div class="field" style="flex:2">${expJobSelect(e,'',window._split.rows,'sp_j'+k)}</div><div class="field"><input type="number" step="0.01" inputmode="decimal" id="sp_a${k}" placeholder="$" oninput="splitLeft()"></div></div>`; }
+function splitParts(){ const p=[]; for(let k=0;k<window._split.n;k++){ const a=parseFloat(val('sp_a'+k))||0, j=val('sp_j'+k); if(a>0) p.push({a:Math.round(a*100)/100,j}); } return p; }
+function splitLeft(){ const e=DB.expenses.find(x=>x.id===window._split.id); const left=e.amount-splitParts().reduce((s,p)=>s+p.a,0); const el=document.getElementById('spLeft'); if(el){ el.textContent='Left on original: '+money(left); el.style.color=left<-0.004?'var(--danger)':''; } }
+async function doSplit(){
+  const e=DB.expenses.find(x=>x.id===window._split.id), parts=splitParts(); if(!e||!parts.length) return toast('Enter an amount for at least one job');
+  const left=Math.round((e.amount-parts.reduce((s,p)=>s+p.a,0))*100)/100; if(left<0) return toast('Parts add up to more than the bill');
+  try{
+    let n=0;
+    for(const p of parts){ n++;
+      const o={...e,id:uid(),amount:p.a,jobId:p.j,invoiceId:'',receiptPath:e.receiptPath,importRef:e.importRef?e.importRef+'-split'+n:'',description:(e.description||e.category)+' (split)'};
+      await upsertExp(o); DB.expenses.push(o); }
+    if(left>0){ e.amount=left; await upsertExp(e); } else { await sb.from('expenses').delete().eq('id',e.id); DB.expenses=DB.expenses.filter(x=>x.id!==e.id); }
+  }catch(err){ return toast('Split failed: '+err.message); }
+  closeModal(); viewFinancials(); toast('Bill split across '+parts.length+' job'+(parts.length>1?'s':''));
+}
+function openJobCosts(jobId,invIdsCsv){
+  const ids=(invIdsCsv||'').split(',').filter(Boolean), list=costsFor(jobId,ids);
+  const j=DB.jobs.find(x=>x.id===jobId);
+  modal('Costs — '+(j?jobOptLabel(j):'invoice'),`
+    ${list.length?`<table><tbody>${list.map(e=>`<tr style="cursor:pointer" onclick="closeModal();openExpense('${e.id}')"><td>${fmtDate(e.date)}</td><td><div class="t-name">${esc(e.description||e.category)}</div><div class="muted" style="font-size:11px">${esc(e.category)}</div></td><td style="text-align:right" class="t-name">${money(e.amount)}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">No costs linked yet.</div>'}
+    <div class="hint" style="margin-top:10px">Tap a cost to edit it. To move a bill from the Zeller import onto this job, use the Job dropdown in “Expenses this week”.</div>`,
+    [{label:'+ Add cost',cls:'btn',act:()=>{ closeModal(); openExpense(null,jobId||'',j?'Materials — '+jobOptLabel(j):'',jobId?'':(ids[0]||'')); }}]);
+}
+
 function editTargets(){
   const s=DB.settings;
   modal('Weekly targets',`
@@ -3317,6 +3448,7 @@ function viewFinancials(){
   const owedTxt=Object.entries(pt.owedBy).map(([w,v])=>esc(w)+' '+money(v)).join(' · ')||'nothing owed back';
   c.innerHTML=`
    ${weeklyTargetsHtml()}
+   <div class="card pad" id="wkCard" style="margin-bottom:18px">${weekBreakdownHtml()}</div>
    <div class="grid stat-grid" style="margin-bottom:22px">
      ${stat('Revenue (paid)',money(paidRev),'invoices marked paid','＄')}
      ${stat('Expenses',money(totalExp),DB.expenses.length+' recorded','▣')}
