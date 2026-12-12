@@ -377,6 +377,8 @@ src="https://www.facebook.com/tr?id=27592303160400799&ev=PageView&noscript=1"
   .fw-sub { color: var(--muted); font-size: 0.95rem; margin-bottom: 1.1rem; }
   .fw-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
   .fw-grid img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 12px; display: block; background: #f3effa; }
+  .fw-grid img { height: auto; }
+  @media (max-width: 600px) { .fw-grid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 78%; overflow-x: auto; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; padding-bottom: 0.4rem; } .fw-grid img { scroll-snap-align: start; } }
   @media (min-width: 900px) { .fw-grid { max-width: 860px; margin-left: auto; margin-right: auto; gap: 0.9rem; } .fw-grid img { aspect-ratio: 3/4; max-height: 380px; width: 100%; } .fw-gallery .container > h2, .fw-gallery .container > .fw-sub, .fw-gallery .container > .fw-list { max-width: 860px; margin-left: auto; margin-right: auto; } }
   .fw-list { list-style: none; margin-top: 1.2rem; display: grid; gap: 0.5rem; }
   .fw-list li { position: relative; padding-left: 1.6rem; font-weight: 500; }
