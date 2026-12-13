@@ -401,10 +401,10 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.14-74';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.14-75';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
-const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
+const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.readonly';
 const DEFAULT_SETTINGS={
   businessName:'Massive Integrated Homes', tagline:'SMARTER HOMES. BETTER LIVING.',
   mobile:'0480 568 180', email:'Nathaniel@massiveintegratedhomes.com.au',
@@ -1215,7 +1215,7 @@ async function renameInbox(path,date,amount){
 function receiptCandidates(it){
   const d0=it.date?new Date(it.date):new Date();
   return DB.expenses.filter(e=>!e.receiptPath&&e.date&&e.amount>0&&!(receiptItems(e).length&&e.amount<0.005)&&!(e.importRef&&ITEM_RX.test(e.importRef)))
-    .map(e=>({e,days:(new Date(e.date)-d0)/864e5})).filter(x=>x.days>=-3&&x.days<=10)
+    .map(e=>({e,days:(new Date(e.date)-d0)/864e5})).filter(x=>/drv-/.test(it.name||'')?(x.days>=-180&&x.days<=5):(x.days>=-3&&x.days<=10))   // Drive scans are often done weeks later
     .sort((a,b)=>(it.amount!=null?(Math.abs(a.e.amount-it.amount)-Math.abs(b.e.amount-it.amount)):0)||Math.abs(a.days)-Math.abs(b.days)).map(x=>x.e);
 }
 // receipts with a total: attach to the one expense with that amount within a few days of the receipt
@@ -1237,18 +1237,80 @@ async function deleteInbox(path){
   DB.inbox=DB.inbox.filter(x=>x.path!==path); rerenderFin();
 }
 // Financials: photos waiting for an expense, each with the likeliest matches first
+/* ---- import receipts from the Google Drive folder "Massive Integrated Homes / receipts" ---- */
+const DRIVE='https://www.googleapis.com/drive/v3/files';
+async function driveJson(url){
+  const r=await gFetch(url); if(r.status===403||r.status===401) throw new Error('NO_DRIVE');
+  if(!r.ok) throw new Error('Drive '+r.status); return r.json();
+}
+async function driveReceiptsFolder(){
+  if(DB.settings.driveReceiptsFolder) return DB.settings.driveReceiptsFolder;
+  const q=encodeURIComponent("mimeType='application/vnd.google-apps.folder' and name contains 'eceipt' and trashed=false");
+  const {files=[]}=await driveJson(`${DRIVE}?q=${q}&fields=files(id,name,parents)&pageSize=50`);
+  let best=null;
+  for(const f of files){ let parent='';
+    if(f.parents&&f.parents[0]){ try{ parent=(await driveJson(`${DRIVE}/${f.parents[0]}?fields=name`)).name||''; }catch(e){} }
+    const score=(/^receipts?$/i.test(f.name)?2:0)+(/massive|integrated|mih/i.test(parent)?3:0);
+    if(!best||score>best.score) best={id:f.id,score,label:(parent?parent+' / ':'')+f.name}; }
+  if(!best) return null;
+  DB.settings.driveReceiptsFolder=best.id; DB.settings.driveReceiptsLabel=best.label; try{ await saveSettingsRow(); }catch(e){}
+  return best.id;
+}
+async function driveListAll(folderId,depth=0){
+  let out=[], token='';
+  do{ const q=encodeURIComponent(`'${folderId}' in parents and trashed=false`);
+    const d=await driveJson(`${DRIVE}?q=${q}&fields=nextPageToken,files(id,name,mimeType,createdTime,size)&pageSize=1000${token?'&pageToken='+token:''}`);
+    for(const f of d.files||[]){ if(f.mimeType==='application/vnd.google-apps.folder'){ if(depth<3) out=out.concat(await driveListAll(f.id,depth+1)); } else out.push(f); }
+    token=d.nextPageToken||''; } while(token);
+  return out;
+}
+let driveBusy=false;
+async function importDriveReceipts(){
+  if(driveBusy) return; if(!(await haveGoogle())) return toast('Sign in with Google first (Settings)');
+  driveBusy=true; toast('Looking in Google Drive…');
+  try{
+    const folder=await driveReceiptsFolder(); if(!folder) return toast('Couldn\'t find a "receipts" folder in your Google Drive');
+    const files=(await driveListAll(folder)).filter(f=>/^image\/|pdf/.test(f.mimeType)&&!(Number(f.size)>15e6));
+    const have=new Set([...DB.inbox.map(x=>x.path),...DB.expenses.map(e=>e.receiptPath||'')].map(p=>(/drv-([\w-]+)/.exec(p)||[])[1]).filter(Boolean));
+    const todo=files.filter(f=>!have.has(f.id));
+    if(!todo.length) return toast('All '+files.length+' Drive receipts are already in the CRM');
+    let n=0, fail=0;
+    for(const f of todo){
+      try{ const r=await gFetch(`${DRIVE}/${f.id}?alt=media`); if(!r.ok) throw new Error(r.status);
+        const pdf=/pdf/.test(f.mimeType), blob=pdf?await r.blob():await shrinkImage(new File([await r.blob()],f.name,{type:f.mimeType}));
+        const day=isoLocal(new Date(f.createdTime||Date.now()));
+        const path='inbox/'+day+'_x_drv-'+f.id+(pdf?'.pdf':'.jpg');
+        const {error}=await sb.storage.from('receipts').upload(path,blob,{upsert:true,contentType:pdf?'application/pdf':'image/jpeg'});
+        if(error) throw error; n++; if(n%5===0) toast('Imported '+n+' of '+todo.length+'…');
+      }catch(e){ fail++; console.warn('drive receipt',f.name,e); }
+    }
+    await loadInbox(); const m=await autoMatchReceipts(); rerenderFin();
+    toast('Imported '+n+' receipt'+(n===1?'':'s')+' from Drive'+(fail?' ('+fail+' failed)':'')+(m?' · '+m+' matched':'')+' — add totals to match the rest');
+  }catch(e){
+    if(e.message==='NO_DRIVE') toast('Google Drive access needed — sign out and back in once to allow it');
+    else toast('Drive import failed: '+e.message);
+  }finally{ driveBusy=false; }
+}
+async function setInboxAmount(path,v){
+  const a=parseFloat(v), it=DB.inbox.find(x=>x.path===path); if(!it) return;
+  await renameInbox(path,it.date||todayISO(),a>0?a:null);
+  const n=await autoMatchReceipts(); rerenderFin(); toast(n?'Matched to its expense ✓':'Total saved — pick the expense below');
+}
 function inboxMatchHtml(){
-  if(!DB.inbox.length) return '';
+  if(!DB.inbox.length) return `<div class="card pad" style="margin-bottom:18px"><div class="section-head"><h2>🧾 Receipts to match</h2>
+      <button class="btn line sm" onclick="importDriveReceipts()">⬇ Import from Google Drive</button></div>
+    <div class="hint">No receipts waiting. Snap new ones from the dashboard, or pull scans in from your Drive “receipts” folder.</div></div>`;
   setTimeout(async()=>{ for(const it of DB.inbox){ const im=document.getElementById('ib_'+it.name.replace(/\W/g,'')); if(im&&!im.src){ const u=await receiptUrl(it.path); if(u&&!/\.pdf$/.test(it.path)) im.src=u; else if(u){ im.replaceWith(Object.assign(document.createElement('a'),{href:u,target:'_blank',textContent:'📄 PDF'})); } } } },0);
   return `<div class="card pad" style="margin-bottom:18px"><div class="section-head"><h2>🧾 Receipts to match · ${DB.inbox.length}</h2>
-      <div style="display:flex;gap:6px"><button class="btn line sm" onclick="autoMatchReceipts().then(n=>{toast(n?n+' matched':'No exact matches yet');rerenderFin();})">Auto-match</button>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn line sm" onclick="importDriveReceipts()">⬇ Google Drive</button><button class="btn line sm" onclick="autoMatchReceipts().then(n=>{toast(n?n+' matched':'No exact matches yet');rerenderFin();})">Auto-match</button>
       <label class="btn sm" style="cursor:pointer">+ Add<input type="file" accept="image/*,application/pdf" multiple hidden onchange="inboxUpload(this.files);this.value=''"></label></div></div>
     <div class="hint" style="margin-bottom:10px">Pick the expense each receipt belongs to. Closest date and amount are listed first. Tap a photo to see it full size.</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px">
     ${DB.inbox.map(it=>{ const c=receiptCandidates(it).slice(0,25);
       return `<div style="border:1px solid var(--line);border-radius:12px;padding:10px">
         <img id="ib_${it.name.replace(/\W/g,'')}" alt="receipt" style="width:100%;height:150px;object-fit:cover;border-radius:8px;background:#f3f1f8;cursor:pointer" onclick="viewReceipt('${it.path}')">
-        <div class="muted" style="font-size:11.5px;margin:6px 0">${it.date?fmtDate(it.date):''}${it.amount!=null?' · '+money(it.amount):''}</div>
+        <div class="muted" style="font-size:11.5px;margin:6px 0">${/drv-/.test(it.name)?'Drive scan · ':''}${it.date?fmtDate(it.date):''}</div>
+        <input type="number" step="0.01" inputmode="decimal" placeholder="Total on receipt $" value="${it.amount!=null?it.amount:''}" style="width:100%;margin-bottom:6px" onchange="setInboxAmount('${it.path}',this.value)">
         <select onchange="if(this.value)attachReceipt(this.value,'${it.path}')" style="width:100%"><option value="">— attach to expense… —</option>
           ${c.map(e=>`<option value="${e.id}">${fmtDate(e.date)} · ${money(e.amount)} · ${esc((e.description||e.category).slice(0,34))}</option>`).join('')}</select>
         <button class="btn line sm" style="margin-top:6px;color:var(--danger)" onclick="deleteInbox('${it.path}')">🗑 Delete</button></div>`; }).join('')}
