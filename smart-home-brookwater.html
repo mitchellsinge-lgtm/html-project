@@ -213,7 +213,8 @@ src="https://www.facebook.com/tr?id=27592303160400799&ev=PageView&noscript=1"/><
     "reviewCount": "39"
   },
   "sameAs": [
-    "https://www.instagram.com/massive_integrated/"
+    "https://www.instagram.com/massive_integrated/",
+    "https://www.facebook.com/profile.php?id=61578592047144"
   ],
   "description": "Premium smart home automation and architectural lighting integration for Brookwater's custom homes and executive residences.",
   "image": "https://www.massiveintegratedhomes.com.au/milogo.png"
@@ -272,6 +273,17 @@ src="https://www.facebook.com/tr?id=27592303160400799&ev=PageView&noscript=1"/><
  ]
 }
 </script>
+<style>
+.mih-qf{padding:2.5rem 0}.mih-qf .qf-wrap{max-width:640px;margin:0 auto;padding:0 1.25rem}
+.mih-qf .qf-card{background:#fff;color:#1a1033;border:1px solid #e6e0f2;border-radius:18px;padding:1.4rem;box-shadow:0 10px 30px rgba(40,20,90,.10)}
+.mih-qf h2{margin:0 0 .3rem;font-size:1.4rem}.mih-qf .sub{margin:0 0 1rem;color:#5b5570}
+.mih-qf form{display:flex;flex-direction:column;gap:.75rem}.mih-qf label{display:block;font-weight:600;font-size:.9rem;margin-bottom:.25rem}
+.mih-qf input,.mih-qf select,.mih-qf textarea{width:100%;box-sizing:border-box;padding:.7rem .8rem;border:1px solid #d9d2ea;border-radius:10px;font:inherit;background:#fff;color:#1a1033}
+.mih-qf textarea{min-height:80px;resize:vertical}.mih-qf .row{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}
+.mih-qf button{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;padding:.85rem 1.2rem;border:0;border-radius:12px;background:#7c3aed;color:#fff;font-weight:700;font-size:1rem;cursor:pointer}
+.mih-qf button:disabled{opacity:.6;cursor:not-allowed}.mih-qf .form-status{margin:.2rem 0 0;font-weight:600}
+@media (max-width:600px){.mih-qf .row{grid-template-columns:1fr}}
+</style>
 </head>
 <a href="tel:+61480568180" class="float-call" aria-label="Call Massive Integrated Homes on 0480 568 180">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
@@ -391,6 +403,43 @@ src="https://www.facebook.com/tr?id=27592303160400799&ev=PageView&noscript=1"/><
   </div>
 </section>
 
+<section class="mih-qf" id="quote">
+  <div class="qf-wrap"><div class="qf-card">
+    <h2>Get your smart home quote</h2>
+    <p class="sub">Tell us about your home &mdash; we'll come back same-day during business hours. Or call <a href="tel:+61480568180">0480 568 180</a>.</p>
+    <form class="quote-form enquiry-form" action="#" method="POST">
+      <div><label for="qf-name">Your name</label><input id="qf-name" name="name" type="text" placeholder="First and last name" autocomplete="name" required></div>
+      <div class="row">
+        <div><label for="qf-phone">Phone</label><input id="qf-phone" name="phone" type="tel" placeholder="0400 000 000" autocomplete="tel" required></div>
+        <div><label for="qf-email">Email (optional)</label><input id="qf-email" name="email" type="email" placeholder="you@example.com" autocomplete="email"></div>
+      </div>
+      <div><label for="qf-suburb">Suburb</label><input id="qf-suburb" name="suburb" type="text" placeholder="e.g. Greenslopes" autocomplete="address-level2" required></div>
+      <div><label for="qf-service">What do you need?</label>
+          <select id="qf-service" name="service" required>
+            <option value="" disabled>Choose one&hellip;</option>
+            <option>Switchboard upgrade</option>
+            <option>Smoke alarm compliance</option>
+            <option>Electrical work</option>
+            <option>EV charger installation</option>
+            <option>TV wall mounting</option>
+            <option>TV feature wall</option>
+            <option>Home theatre / AV</option>
+            <option selected>Smart home / automation</option>
+            <option>CCTV / security</option>
+            <option>Starlink installation</option>
+            <option>Mesh WiFi setup</option>
+            <option>Not sure &mdash; I need advice</option>
+          </select></div>
+      <div><label for="qf-msg">Job details (optional)</label><textarea id="qf-msg" name="message" placeholder="What you'd like to control: lights, blinds, AV, security, climate"></textarea></div>
+      <input type="hidden" name="_subject" value="New quote request from Brookwater page">
+      <input type="hidden" name="_source" value="brookwater-page">
+      <input type="text" name="_gotcha" style="display:none" tabindex="-1" autocomplete="off">
+      <button type="submit">Get my free quote</button>
+      <p class="form-status" aria-live="polite"></p>
+    </form>
+  </div></div>
+</section>
+
 <footer>
   <div class="container">
     <h3>Massive Integrated Homes</h3>
@@ -437,5 +486,108 @@ document.addEventListener('click', function (e) {
 /* Image safety net: if a .webp fails to load, try the .jpg of the same name */
 document.addEventListener('error',function(e){var i=e.target;if(!i||i.tagName!=='IMG'||i.dataset.fb)return;var s=i.getAttribute('src')||'';if(/\.webp(\?|$)/i.test(s)){i.dataset.fb='1';i.src=s.replace(/\.webp(\?.*)?$/i,'.jpg');}},true);
 </script>
+<script>
+  // Enquiry form handler — fires Google Ads + Meta Pixel Lead events on success
+  document.querySelectorAll('form.enquiry-form').forEach(function(form) {
+    form.addEventListener('submit', function(e) {
+      e.preventDefault();
+      var status = form.querySelector('.form-status');
+      var btn = form.querySelector('button[type="submit"]');
+      var originalBtnText = btn ? btn.innerHTML : '';
+      if (btn) { btn.disabled = true; btn.innerHTML = 'Sending…'; }
+      if (status) { status.textContent = ''; status.style.color = ''; }
+
+      var data = new FormData(form);
+      (window.mihSubmitLead ? window.mihSubmitLead(form) : Promise.reject(new Error('crm'))).then(function(response) {
+        if (response.ok) {
+          form.reset();
+          if (status) {
+            status.textContent = 'Thanks! Your enquiry has been sent — we’ll be in touch shortly.';
+            status.style.color = '#10b981';
+          }
+          if (typeof gtag === 'function') {
+            gtag('event', 'conversion', { 'send_to': 'AW-18208823853/LmkvCMv__7ocEK200upD' });
+            gtag('event', 'generate_lead', { form_page: location.pathname });
+          }
+          if (typeof fbq === 'function') {
+            fbq('track', 'Lead');
+          }
+          // Update URL with ?submitted=1 so Meta Custom Conversion (URL-based) can detect it
+          try {
+            var newUrl = window.location.pathname + '?submitted=1';
+            window.history.pushState({submitted: true}, '', newUrl);
+            // Fire fresh PageView so Meta records the new URL
+            if (typeof fbq === 'function') {
+              fbq('track', 'PageView');
+            }
+          } catch (e) { /* ignore if history API unsupported */ }
+        } else {
+          response.json().then(function(d) {
+            if (status) {
+              status.textContent = (d && d.errors && d.errors.map(function(x){return x.message;}).join(', ')) || 'Sorry, something went wrong. Please call us instead.';
+              status.style.color = '#ef4444';
+            }
+          }).catch(function() {
+            if (status) {
+              status.textContent = 'Sorry, something went wrong. Please call us instead.';
+              status.style.color = '#ef4444';
+            }
+          });
+        }
+      }).catch(function() {
+        if (status) {
+          status.textContent = 'Network error — please check your connection or call us instead.';
+          status.style.color = '#ef4444';
+        }
+      }).finally(function() {
+        if (btn) { btn.disabled = false; btn.innerHTML = originalBtnText; }
+      });
+    });
+  });
+</script>
+<!-- Spam guard for enquiry forms: silently drops bot submissions (so they never reach Formspree, Meta or Google Ads) and checks the phone number looks Australian. Real customers are unaffected. -->
+<script>
+(function () {
+  var loadedAt = Date.now(), humanSeen = false;
+  ['pointerdown', 'touchstart', 'keydown', 'mousemove', 'scroll'].forEach(function (t) {
+    window.addEventListener(t, function () { humanSeen = true; }, { once: true, passive: true });
+  });
+  function auPhoneOk(v) {
+    var d = String(v || '').replace(/[^\d]/g, '');
+    if (d.indexOf('61') === 0 && d.length === 11) d = '0' + d.slice(2);
+    if (!/^0[2-478]\d{8}$/.test(d)) return false;
+    if (/^(\d)\1+$/.test(d.slice(2)) || d === '0400000000') return false;
+    return true;
+  }
+  function looksSpammy(form) {
+    var els = form.querySelectorAll('input[type="text"], input[type="email"], textarea');
+    for (var i = 0; i < els.length; i++) {
+      if (els[i].name === '_gotcha') continue;
+      if (/https?:\/\/|www\.|<a\s|\[url/i.test(els[i].value || '')) return true;
+    }
+    return false;
+  }
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || !form.classList || !form.classList.contains('enquiry-form')) return;
+    var status = form.querySelector('.form-status');
+    var trap = form.querySelector('input[name="_gotcha"]');
+    var isBot = (trap && trap.value) || (Date.now() - loadedAt < 3000) || !humanSeen || looksSpammy(form);
+    if (isBot) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      try { form.reset(); } catch (err) {}
+      if (status) { status.textContent = 'Thanks! Your enquiry has been sent — we’ll be in touch shortly.'; status.style.color = '#10b981'; }
+      return;
+    }
+    var phone = form.querySelector('input[name="phone"]');
+    if (phone && !auPhoneOk(phone.value)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (status) { status.textContent = 'Please enter a valid Australian phone number, e.g. 0400 000 000.'; status.style.color = '#ef4444'; }
+      try { phone.focus(); } catch (err) {}
+    }
+  }, true);
+})();
+</script>
+<script src="crm-lead.js?v=3" defer></script>
 </body>
 </html>

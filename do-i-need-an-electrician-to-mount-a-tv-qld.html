@@ -564,7 +564,8 @@ src="https://www.facebook.com/tr?id=27592303160400799&ev=PageView&noscript=1"
     "reviewCount": "39"
   },
   "sameAs": [
-    "https://www.instagram.com/massive_integrated/"
+    "https://www.instagram.com/massive_integrated/",
+    "https://www.facebook.com/profile.php?id=61578592047144"
   ]
 }
 </script>
@@ -572,6 +573,17 @@ src="https://www.facebook.com/tr?id=27592303160400799&ev=PageView&noscript=1"
 .mih-review-btn{display:inline-block;margin:.9rem 0 .4rem;padding:.6rem 1.2rem;border-radius:999px;background:#f5b301;color:#111 !important;font-weight:700;font-size:.9rem;text-decoration:none}
 .mih-review-btn:hover{filter:brightness(1.08)}
 .mih-servicing{max-width:1100px;margin:.9rem auto;padding:0 1.25rem;text-align:center;font-size:.95rem;font-weight:600}
+</style>
+<style>
+.mih-qf{padding:2.5rem 0}.mih-qf .qf-wrap{max-width:640px;margin:0 auto;padding:0 1.25rem}
+.mih-qf .qf-card{background:#fff;color:#1a1033;border:1px solid #e6e0f2;border-radius:18px;padding:1.4rem;box-shadow:0 10px 30px rgba(40,20,90,.10)}
+.mih-qf h2{margin:0 0 .3rem;font-size:1.4rem}.mih-qf .sub{margin:0 0 1rem;color:#5b5570}
+.mih-qf form{display:flex;flex-direction:column;gap:.75rem}.mih-qf label{display:block;font-weight:600;font-size:.9rem;margin-bottom:.25rem}
+.mih-qf input,.mih-qf select,.mih-qf textarea{width:100%;box-sizing:border-box;padding:.7rem .8rem;border:1px solid #d9d2ea;border-radius:10px;font:inherit;background:#fff;color:#1a1033}
+.mih-qf textarea{min-height:80px;resize:vertical}.mih-qf .row{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}
+.mih-qf button{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;padding:.85rem 1.2rem;border:0;border-radius:12px;background:#7c3aed;color:#fff;font-weight:700;font-size:1rem;cursor:pointer}
+.mih-qf button:disabled{opacity:.6;cursor:not-allowed}.mih-qf .form-status{margin:.2rem 0 0;font-weight:600}
+@media (max-width:600px){.mih-qf .row{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -652,6 +664,43 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <div class="cta"><strong>TV wall mounting from $275 in Brisbane.</strong><br>Bracket, mounting and hidden cables. $275 up to 65&Prime;, larger TVs quoted. Free quote, call 0480 568 180.<br><a class="btn" href="tv-wall-mounting-brisbane.html">See the $275 offer</a></div>
   </div>
 </section>
+<section class="mih-qf" id="quote">
+  <div class="qf-wrap"><div class="qf-card">
+    <h2>Get your TV mounting quote</h2>
+    <p class="sub">Tell us about your home &mdash; we'll come back same-day during business hours. Or call <a href="tel:+61480568180">0480 568 180</a>.</p>
+    <form class="quote-form enquiry-form" action="#" method="POST">
+      <div><label for="qf-name">Your name</label><input id="qf-name" name="name" type="text" placeholder="First and last name" autocomplete="name" required></div>
+      <div class="row">
+        <div><label for="qf-phone">Phone</label><input id="qf-phone" name="phone" type="tel" placeholder="0400 000 000" autocomplete="tel" required></div>
+        <div><label for="qf-email">Email (optional)</label><input id="qf-email" name="email" type="email" placeholder="you@example.com" autocomplete="email"></div>
+      </div>
+      <div><label for="qf-suburb">Suburb</label><input id="qf-suburb" name="suburb" type="text" placeholder="e.g. Greenslopes" autocomplete="address-level2" required></div>
+      <div><label for="qf-service">What do you need?</label>
+          <select id="qf-service" name="service" required>
+            <option value="" disabled>Choose one&hellip;</option>
+            <option>Switchboard upgrade</option>
+            <option>Smoke alarm compliance</option>
+            <option>Electrical work</option>
+            <option>EV charger installation</option>
+            <option selected>TV wall mounting</option>
+            <option>TV feature wall</option>
+            <option>Home theatre / AV</option>
+            <option>Smart home / automation</option>
+            <option>CCTV / security</option>
+            <option>Starlink installation</option>
+            <option>Mesh WiFi setup</option>
+            <option>Not sure &mdash; I need advice</option>
+          </select></div>
+      <div><label for="qf-msg">Job details (optional)</label><textarea id="qf-msg" name="message" placeholder="TV size, wall type (plasterboard or brick), hidden cables or new powerpoint?"></textarea></div>
+      <input type="hidden" name="_subject" value="New quote request from TV electrician guide">
+      <input type="hidden" name="_source" value="tv-guide">
+      <input type="text" name="_gotcha" style="display:none" tabindex="-1" autocomplete="off">
+      <button type="submit">Get my free quote</button>
+      <p class="form-status" aria-live="polite"></p>
+    </form>
+  </div></div>
+</section>
+
 <section class="more-links">
   <div class="container">
     <h2>More from Massive Integrated Homes</h2>
@@ -710,11 +759,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (status) { status.textContent = ''; status.style.color = ''; }
 
       var data = new FormData(form);
-      fetch(form.action, {
-        method: 'POST',
-        body: data,
-        headers: { 'Accept': 'application/json' }
-      }).then(function(response) {
+      (window.mihSubmitLead ? window.mihSubmitLead(form) : Promise.reject(new Error('crm'))).then(function(response) {
         if (response.ok) {
           form.reset();
           if (status) {
@@ -771,5 +816,49 @@ document.addEventListener('click', function (e) {
   try { (window.dataLayer = window.dataLayer || []).push({ event: name, link_url: href }); } catch (err) {}
 }, true);
 </script>
+<!-- Spam guard for enquiry forms: silently drops bot submissions (so they never reach Formspree, Meta or Google Ads) and checks the phone number looks Australian. Real customers are unaffected. -->
+<script>
+(function () {
+  var loadedAt = Date.now(), humanSeen = false;
+  ['pointerdown', 'touchstart', 'keydown', 'mousemove', 'scroll'].forEach(function (t) {
+    window.addEventListener(t, function () { humanSeen = true; }, { once: true, passive: true });
+  });
+  function auPhoneOk(v) {
+    var d = String(v || '').replace(/[^\d]/g, '');
+    if (d.indexOf('61') === 0 && d.length === 11) d = '0' + d.slice(2);
+    if (!/^0[2-478]\d{8}$/.test(d)) return false;
+    if (/^(\d)\1+$/.test(d.slice(2)) || d === '0400000000') return false;
+    return true;
+  }
+  function looksSpammy(form) {
+    var els = form.querySelectorAll('input[type="text"], input[type="email"], textarea');
+    for (var i = 0; i < els.length; i++) {
+      if (els[i].name === '_gotcha') continue;
+      if (/https?:\/\/|www\.|<a\s|\[url/i.test(els[i].value || '')) return true;
+    }
+    return false;
+  }
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || !form.classList || !form.classList.contains('enquiry-form')) return;
+    var status = form.querySelector('.form-status');
+    var trap = form.querySelector('input[name="_gotcha"]');
+    var isBot = (trap && trap.value) || (Date.now() - loadedAt < 3000) || !humanSeen || looksSpammy(form);
+    if (isBot) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      try { form.reset(); } catch (err) {}
+      if (status) { status.textContent = 'Thanks! Your enquiry has been sent — we’ll be in touch shortly.'; status.style.color = '#10b981'; }
+      return;
+    }
+    var phone = form.querySelector('input[name="phone"]');
+    if (phone && !auPhoneOk(phone.value)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (status) { status.textContent = 'Please enter a valid Australian phone number, e.g. 0400 000 000.'; status.style.color = '#ef4444'; }
+      try { phone.focus(); } catch (err) {}
+    }
+  }, true);
+})();
+</script>
+<script src="crm-lead.js?v=3" defer></script>
 </body>
 </html>
