@@ -401,7 +401,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.14-76';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.14-77';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.readonly';
@@ -1162,10 +1162,11 @@ function receiptCardHtml(){
   return `<div class="card pad rcpt-card" style="margin-bottom:18px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
       <div><div class="t-name" style="font-size:16px">🧾 Upload receipt</div>
-        <div class="muted" style="font-size:12.5px;margin-top:2px">${n?`<a href="#" onclick="go('financials');return false">${n} receipt${n>1?'s':''} waiting to be matched</a> — matched to expenses in Financials`:'Snap it now — it gets matched to the expense when the bank transactions come in.'}</div></div>
-      <div style="display:flex;gap:8px">
+        <div class="muted" style="font-size:12.5px;margin-top:2px">${n?`<a href="#" onclick="go('financials');return false">${n} receipt${n>1?'s':''} waiting to be matched</a> — matched to expenses in Financials`:'Snap it, or add an emailed PDF receipt — it gets matched to the expense when the bank transactions come in.'}</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
         <label class="btn" style="cursor:pointer">📷 Take photo<input type="file" accept="image/*" capture="environment" hidden onchange="inboxUpload(this.files);this.value=''"></label>
-        <label class="btn line" style="cursor:pointer">🖼 Gallery<input type="file" accept="image/*,application/pdf" multiple hidden onchange="inboxUpload(this.files);this.value=''"></label>
+        <label class="btn line" style="cursor:pointer">🖼 Gallery<input type="file" accept="image/*" multiple hidden onchange="inboxUpload(this.files);this.value=''"></label>
+        <label class="btn line" style="cursor:pointer">📄 PDF / files<input type="file" accept="application/pdf,.pdf,image/*" multiple hidden onchange="inboxUpload(this.files);this.value=''"></label>
       </div></div></div>`;
 }
 // shrink phone photos (often 3–6 MB) to a sharp ~300 KB JPEG before upload
