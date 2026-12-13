@@ -401,7 +401,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.14-75';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.14-76';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.readonly';
@@ -1239,9 +1239,17 @@ async function deleteInbox(path){
 // Financials: photos waiting for an expense, each with the likeliest matches first
 /* ---- import receipts from the Google Drive folder "Massive Integrated Homes / receipts" ---- */
 const DRIVE='https://www.googleapis.com/drive/v3/files';
-async function driveJson(url){
-  const r=await gFetch(url); if(r.status===403||r.status===401) throw new Error('NO_DRIVE');
-  if(!r.ok) throw new Error('Drive '+r.status); return r.json();
+async function driveJson(url,retried){
+  const r=await gFetch(url);
+  if(r.ok) return r.json();
+  let msg='', reason='';
+  try{ const j=await r.json(); msg=(j.error&&j.error.message)||''; reason=JSON.stringify(j.error&&(j.error.errors||j.error.details)||''); }catch(e){}
+  console.warn('Drive',r.status,msg,reason);
+  // token from before Drive was allowed: get a fresh one once and try again
+  if((r.status===401||/insufficient|scope/i.test(msg+reason))&&!retried){ GAuth.token=null; try{ localStorage.removeItem('mih_gtok'); }catch(e){} if(await refreshGoogleToken()) return driveJson(url,true); }
+  if(/has not been used|is disabled|SERVICE_DISABLED|accessNotConfigured/i.test(msg+reason)) throw new Error('DRIVE_API_OFF');
+  if(/insufficient|scope/i.test(msg+reason)||r.status===401) throw new Error('NO_DRIVE');
+  throw new Error('Drive '+r.status+(msg?' — '+msg:''));
 }
 async function driveReceiptsFolder(){
   if(DB.settings.driveReceiptsFolder) return DB.settings.driveReceiptsFolder;
@@ -1288,6 +1296,7 @@ async function importDriveReceipts(){
     toast('Imported '+n+' receipt'+(n===1?'':'s')+' from Drive'+(fail?' ('+fail+' failed)':'')+(m?' · '+m+' matched':'')+' — add totals to match the rest');
   }catch(e){
     if(e.message==='NO_DRIVE') toast('Google Drive access needed — sign out and back in once to allow it');
+    else if(e.message==='DRIVE_API_OFF') toast('Google says the Drive API is off for this app — enable it in the Cloud project that holds the sign-in key (can take ~5 min to apply)');
     else toast('Drive import failed: '+e.message);
   }finally{ driveBusy=false; }
 }
