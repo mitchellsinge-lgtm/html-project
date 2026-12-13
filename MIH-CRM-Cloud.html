@@ -2,8 +2,9 @@
 <html lang="en-AU">
 <head>
 <meta charset="UTF-8">
-<meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- private CRM: keep out of Google. KEEP THIS TAG on every edit/upload -->
+<meta name="robots" content="noindex, nofollow">
 <title>MIH CRM — Cloud</title>
 <link rel="icon" type="image/png" href="milogo.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -400,7 +401,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.05-70';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.14-74';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets';
@@ -763,7 +764,7 @@ function viewDashboard(){
       ${upcoming.length?`<table><tbody>${upcoming.slice(0,8).map(j=>`
         <tr style="cursor:pointer" onclick="openJob('${j.id}')">
           <td style="width:96px"><div class="t-name">${fmtDate(j.date)}</div><div class="muted" style="font-size:11px">${esc(j.time||'')}</div></td>
-          <td><div class="t-name">${esc(j.title)}</div><div class="muted" style="font-size:11.5px">${esc(custName(j.customerId))}</div></td>
+          <td><div class="t-name">${esc(j.title)}${(j.status==='quote'||['lead','quoted'].includes(j.stage))?' <span class="badge amber">Quote only</span>':''}</div><div class="muted" style="font-size:11.5px">${esc(custName(j.customerId))}</div></td>
           <td style="text-align:right">${ownerTag(j)}</td>
         </tr>`).join('')}</tbody></table>`:emptyState('▤','No upcoming jobs','Schedule one to see it here.')}
     </div>
@@ -999,10 +1000,27 @@ async function archiveTvMagic(){
   catch(e){ return toast('Archive failed: '+e.message+' (run migration-leads.sql first)'); }
   render(); toast(list.length+' contacts archived');
 }
+/* ---- download every contact as a .vcf — open it on the phone to add them all to Contacts ---- */
+function vcfEsc(v){ return String(v||'').replace(/\\/g,'\\\\').replace(/\n/g,'\\n').replace(/([,;])/g,'\\$1'); }
+function auPhone(p){ const d=String(p||'').replace(/[^\d+]/g,''); if(!d) return ''; if(d.startsWith('+')) return d; if(/^0\d{9}$/.test(d)) return '+61'+d.slice(1); if(/^61\d{9}$/.test(d)) return '+'+d; return d; }
+function exportContactsVcf(){
+  const list=DB.customers.filter(c=>!c.archived&&(c.name||'').trim()&&(c.phone||c.email));
+  if(!list.length) return toast('No contacts with a phone or email to export');
+  const cards=list.map(c=>{ const name=c.name.trim().replace(/\s+customer$/i,'');
+    return ['BEGIN:VCARD','VERSION:3.0',
+      'N:Customer;'+vcfEsc(name)+';;;','FN:'+vcfEsc(name+' Customer'),
+      c.phone?'TEL;TYPE=CELL:'+vcfEsc(auPhone(c.phone)):'', c.email?'EMAIL;TYPE=INTERNET:'+vcfEsc(c.email.trim()):'',
+      c.address?'ADR;TYPE=WORK:;;'+vcfEsc(c.address)+';;;;':'',
+      'NOTE:'+vcfEsc('Massive Integrated Homes customer'+(c.contact?' · contact: '+c.contact:'')),
+      'END:VCARD'].filter(Boolean).join('\r\n'); });
+  const b=new Blob([cards.join('\r\n')+'\r\n'],{type:'text/vcard'}), u=URL.createObjectURL(b), a=document.createElement('a');
+  a.href=u; a.download='MIH-customers-'+todayISO()+'.vcf'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),4000);
+  toast(list.length+' contacts saved — open the file on your phone to add them');
+}
 function viewCustomers(){
   const nTv=DB.customers.filter(c=>!c.archived&&(c.notes||'')==='Imported from TV Magic').length;
   const nArch=DB.customers.filter(c=>c.archived).length;
-  document.getElementById('topAction').innerHTML=filterSeg()+`<button class="btn" style="margin-left:12px" onclick="openCustomer()">+ Add contact</button>`;
+  document.getElementById('topAction').innerHTML=filterSeg()+`<button class="btn line" style="margin-left:12px" onclick="exportContactsVcf()">📱 Save to phone</button><button class="btn" style="margin-left:8px" onclick="openCustomer()">+ Add contact</button>`;
   const archBar=(nTv||nArch)?`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
       ${nTv?`<button class="btn line sm" onclick="archiveTvMagic()">Archive ${nTv} TV Magic contacts</button>`:''}
       ${nArch?`<button class="btn ghost sm" onclick="showArchived=!showArchived;viewCustomers()">${showArchived?'Hide':'Show'} archived (${nArch})</button>`:''}</div>`:'';
@@ -2051,10 +2069,10 @@ function openInvoice(id,presetCust,prefill,forceType){
   editingLines=JSON.parse(JSON.stringify(inv.lines&&inv.lines.length?inv.lines:[{desc:'',qty:1,price:0}]));
   modal(`${id?'Edit':'New'} ${q?'quote':'invoice'}`,`
     <input type="hidden" id="i_type" value="${esc(type)}">
-    <input type="hidden" id="i_jobid" value="${esc(linkJobId)}">
     <div class="frow">
       <div class="field"><label>${q?'Quote':'Invoice'} number</label><input id="i_number" value="${esc(inv.number)}"></div>
       <div class="field"><label>Date</label><input type="date" id="i_date" value="${esc(inv.date)}"></div>
+      <div class="field full"><label>Linked job <span class="hint">(so its costs and profit line up)</span></label>${invJobSelect(inv,linkJobId)}</div>
       <div class="field full"><label>Customer *</label>
         <div class="cust-pick">
           <input id="j_custsearch" autocomplete="off" placeholder="Search past customers, or type a new name…" value="${selName}" oninput="custSearch(this.value)" onfocus="custSearch(this.value)">
@@ -2180,7 +2198,7 @@ async function saveInvoice(id){
   const status=val('i_status');
   // stamp the day it was paid, and clear it if the status moves back off "paid"
   const paidAt = status==='paid' ? ((ex&&ex.paidAt) || val('i_comp') || todayISO()) : null;
-  const obj={id:id||uid(),number:val('i_number'),date:val('i_date'),customerId,project:val('i_project'),commenced:val('i_comm'),completed:val('i_comp'),status,lines,bank,type,paidAt,terms:(document.getElementById('i_terms')?val('i_terms').trim():((ex&&ex.terms)||'')),jobId:val('i_jobid')||(ex&&ex.jobId)||null,
+  const obj={id:id||uid(),number:val('i_number'),date:val('i_date'),customerId,project:val('i_project'),commenced:val('i_comm'),completed:val('i_comp'),status,lines,bank,type,paidAt,terms:(document.getElementById('i_terms')?val('i_terms').trim():((ex&&ex.terms)||'')),jobId:val('i_jobid')||null,
     sentAt:ex?ex.sentAt:null,
     ownerId:ex?ex.ownerId:me.id, ownerName:ex?ex.ownerName:me.name};
   try{ await upsertInv(obj); }catch(e){ return toast('Save failed: '+e.message); }
@@ -3284,6 +3302,63 @@ function exportBas(){
   toast('BAS export downloaded');
 }
 
+/* ---- profit per paid job: every invoice marked paid, its job's costs, and what was left ---- */
+let jpRange='month';
+function jpBounds(){
+  const t=todayISO(), y=+t.slice(0,4), m=+t.slice(5,7)-1;
+  if(jpRange==='month') return [isoLocal(new Date(y,m,1)),t];
+  if(jpRange==='last') return [isoLocal(new Date(y,m-1,1)),isoLocal(new Date(y,m,0))];
+  if(jpRange==='fy'){ const fy=m>=6?y:y-1; return [fy+'-07-01',t]; }
+  return ['',t];
+}
+function paidJobRows(){
+  const [from,to]=jpBounds(), paidOn=i=>i.paidAt||i.completed||i.date, inR=d=>d&&(!from||d>=from)&&d<=to;
+  const paid=DB.invoices.filter(i=>i.type!=='quote'&&i.status==='paid'&&inR(paidOn(i)));
+  const groups=new Map();
+  paid.forEach(i=>{ const k=i.jobId||('inv:'+i.id); if(!groups.has(k)) groups.set(k,{job:i.jobId?DB.jobs.find(j=>j.id===i.jobId):null,invs:[]}); groups.get(k).invs.push(i); });
+  return [...groups.values()].map(g=>{
+    const allInvs=g.job?DB.invoices.filter(i=>i.type!=='quote'&&i.jobId===g.job.id):g.invs;   // costs for the whole job, whichever invoice they were logged on
+    const costs=costsFor(g.job&&g.job.id,allInvs.map(i=>i.id)).filter(e=>e.category!==STOCK_CAT);
+    const rev=g.invs.reduce((s,i)=>s+invTotal(i),0), cost=costs.reduce((s,e)=>s+e.amount,0);
+    const costExGst=costs.reduce((s,e)=>s+(expNoGst(e)?e.amount:e.amount/1.1),0);
+    const inv=g.invs[0];
+    return {g,inv,paid:g.invs.map(paidOn).sort().pop(),name:custName(inv.customerId)!=='—'?custName(inv.customerId):(g.job?custName(g.job.customerId):'—'),
+      what:g.job?g.job.title:invDesc(inv),rev,cost,n:costs.length,profit:rev-cost,profitEx:rev/1.1-costExGst};
+  }).sort((a,b)=>(b.paid||'').localeCompare(a.paid||''));
+}
+function jobProfitHtml(){
+  const rows=paidJobRows(), [from,to]=jpBounds();
+  const T=rows.reduce((t,r)=>({rev:t.rev+r.rev,cost:t.cost+r.cost,profit:t.profit+r.profit,ex:t.ex+r.profitEx}),{rev:0,cost:0,profit:0,ex:0});
+  const noCost=rows.filter(r=>!r.n).length;
+  const seg=[['month','This month'],['last','Last month'],['fy','This FY'],['all','All time']].map(([v,l])=>`<button class="${jpRange===v?'on':''}" onclick="jpRange='${v}';document.getElementById('jpCard').innerHTML=jobProfitHtml()">${l}</button>`).join('');
+  const pc=(p,r)=>r?Math.round(p/r*100)+'%':'—';
+  return `<div class="section-head"><h2>Profit per paid job</h2><div style="display:flex;gap:6px;flex-wrap:wrap"><div class="seg">${seg}</div><button class="btn line sm" onclick="exportJobProfit()">⬇ CSV</button></div></div>
+    <div class="hint" style="margin-bottom:8px">Every invoice marked paid${from?' from '+fmtDate(from):''} to ${fmtDate(to)}, with the costs linked to its job (materials, labour, items used from van stock). ${noCost?`<b style="color:var(--warn)">${noCost} job${noCost>1?'s have':' has'} no costs linked yet</b> — link them in Week by job, or the profit shown is too high.`:''}</div>
+    ${rows.length?`<div class="mkt-wrap"><table class="mkt wk"><thead><tr><th>Paid</th><th>Job</th><th>Invoice</th><th class="r">Revenue</th><th class="r">Job costs</th><th class="r">Profit</th><th class="r">Margin</th><th class="r">Profit ex GST</th></tr></thead><tbody>
+      ${rows.map(r=>`<tr${r.n?'':' style="background:#fffbeb"'}>
+        <td data-l="Paid" style="white-space:nowrap">${fmtDate(r.paid)}</td>
+        <td data-l=""><div class="t-name" style="cursor:pointer" onclick="${r.g.job?`openJob('${r.g.job.id}')`:`previewInvoice('${r.inv.id}')`}">${esc(r.name)}</div><div class="muted" style="font-size:11.5px">${esc(r.what||'')}</div></td>
+        <td data-l="Invoice">${r.g.invs.map(i=>`<a href="#" onclick="previewInvoice('${i.id}');return false">${esc(i.number)}</a>`).join(', ')}</td>
+        <td data-l="Revenue" class="r">${money(r.rev)}</td>
+        <td data-l="Job costs" class="r"><a href="#" onclick="openJobCosts('${r.g.job?r.g.job.id:''}','${r.g.invs.map(i=>i.id).join(',')}');return false">${r.n?money(r.cost):'<span style="color:var(--warn)">none yet</span>'}</a></td>
+        <td data-l="Profit" class="r t-name" style="color:${r.profit>=0?'var(--ok)':'var(--danger)'}">${money(r.profit)}</td>
+        <td data-l="Margin" class="r">${pc(r.profit,r.rev)}</td>
+        <td data-l="Profit ex GST" class="r muted">${money(r.profitEx)}</td></tr>`).join('')}
+      <tr class="mkt-total"><td data-l="">${rows.length} jobs</td><td data-l=""></td><td data-l=""></td><td data-l="Revenue" class="r">${money(T.rev)}</td><td data-l="Job costs" class="r">${money(T.cost)}</td>
+        <td data-l="Profit" class="r" style="color:${T.profit>=0?'var(--ok)':'var(--danger)'}">${money(T.profit)}</td><td data-l="Margin" class="r">${pc(T.profit,T.rev)}</td><td data-l="Profit ex GST" class="r">${money(T.ex)}</td></tr>
+    </tbody></table></div>
+    <div class="hint" style="margin-top:6px">Job profit only counts costs linked to the job — running costs like ads, fuel, phone and the van aren't in it (they're in the weekly profit and BAS). Profit ex GST takes the 1/11 GST out of revenue and out of costs that had GST.</div>`
+    :emptyState('＄','No paid invoices in this period','Invoices you mark paid show here with their job profit.')}`;
+}
+function exportJobProfit(){
+  const rows=paidJobRows(), [from,to]=jpBounds();
+  const out=[['Paid','Customer','Job','Invoices','Revenue (inc GST)','Job costs','Profit','Margin %','Profit ex GST','Costs linked']];
+  rows.forEach(r=>out.push([r.paid||'',r.name,r.what||'',r.g.invs.map(i=>i.number).join(' '),r.rev.toFixed(2),r.cost.toFixed(2),r.profit.toFixed(2),r.rev?Math.round(r.profit/r.rev*100):'',r.profitEx.toFixed(2),r.n]));
+  const csv=out.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\r\n');
+  const b=new Blob(['﻿'+csv],{type:'text/csv'}), u=URL.createObjectURL(b), a=document.createElement('a');
+  a.href=u; a.download='MIH-job-profit-'+(from||'all')+'-to-'+to+'.csv'; a.click(); URL.revokeObjectURL(u); toast('Job profit exported');
+}
+
 function exportExpenses(){
   const rows=[['Date','Category','Description','Job','Amount','GST included','Recurring','Pay status','Paid by','Paid from','Receipt','Recorded by']];
   [...DB.expenses].sort((a,b)=>(a.date||'').localeCompare(b.date||'')).forEach(e=>rows.push([e.date||'',e.category||'',e.description||'',(e.jobId?(DB.jobs.find(j=>j.id===e.jobId)||{}).title||'':''),e.amount,e.gstInc?'Yes':'No',e.recurring||'',expStatus(e),e.paidBy||'',e.paidFrom||'',e.receiptPath?'Yes':'',e.ownerName||'']));
@@ -3414,13 +3489,34 @@ function targetRow(label,actual,target,sub){
     <div class="muted" style="font-size:12px;margin-top:4px">${hit?'✓ Target hit — ':''}${Math.round(pct*100)}% of target${target>actual?' · '+money(target-actual)+' to go':''}${sub?' · '+sub:''}</div>
   </div>`;
 }
+// job picker for an invoice: this customer's jobs first, then jobs near the invoice date
+function invJobSelect(inv,cur){
+  const d0=new Date(inv.date||todayISO());
+  const near=j=>j.date?Math.abs((new Date(j.date)-d0)/864e5):9999;
+  const list=DB.jobs.filter(j=>j.date||j.id===cur).sort((a,b)=>((b.customerId===inv.customerId)-(a.customerId===inv.customerId))||near(a)-near(b)).slice(0,80);
+  return `<select id="i_jobid"><option value="">— not linked to a job —</option>${list.map(j=>`<option value="${j.id}" ${j.id===cur?'selected':''}>${esc(jobOptLabel(j))}${j.customerId===inv.customerId?' ★':''}</option>`).join('')}</select>`;
+}
+// in Week by job: link an invoice that isn't attached to a job yet
+function linkInvSelect(j){
+  const d0=new Date(j.date||todayISO()), near=i=>Math.abs((new Date(i.date||todayISO())-d0)/864e5);
+  const list=DB.invoices.filter(i=>i.type!=='quote'&&!i.jobId).sort((a,b)=>((b.customerId===j.customerId)-(a.customerId===j.customerId))||near(a)-near(b)).slice(0,40);
+  if(!list.length) return '<span class="muted">not invoiced</span>';
+  return `<select onchange="if(this.value)linkInvoiceToJob(this.value,'${j.id}')" style="max-width:230px"><option value="">not invoiced — link invoice…</option>${list.map(i=>`<option value="${i.id}">${esc(i.number)} · ${esc(custName(i.customerId))} · ${money(invTotal(i))}${i.status==='paid'?' (paid)':''}</option>`).join('')}</select>`;
+}
+async function linkInvoiceToJob(invId,jobId){
+  const i=DB.invoices.find(x=>x.id===invId); if(!i) return;
+  const before=i.jobId; i.jobId=jobId;
+  try{ await upsertInv(i); }catch(e){ i.jobId=before; return toast('Link failed: '+e.message); }
+  viewFinancials(); toast(i.number+' linked to the job');
+}
 function weeklyTargetsHtml(){
-  const s=DB.settings, w=weekFigures(0), l=weekFigures(-1);
+  const s=DB.settings, w=weekFigures(wkOffset), l=weekFigures(wkOffset-1);
   const st=Number(s.weeklySalesTarget)||0, pt=Number(s.weeklyProfitTarget)||0;
   return `<div class="card pad" style="margin-bottom:18px">
-    <div class="section-head"><h2>This week · ${fmtDate(w.from)} – ${fmtDate(w.to)}</h2><button class="btn line sm" onclick="editTargets()">Edit targets</button></div>
-    ${targetRow('Weekly sales',w.sales,st,'last week '+money(l.sales))}
-    ${targetRow('Weekly profit',w.profit,pt,'last week '+money(l.profit))}
+    <div class="section-head"><h2>${wkOffset?'Week':'This week'} · ${fmtDate(w.from)} – ${fmtDate(w.to)}</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${weekNavHtml()}<button class="btn line sm" onclick="editTargets()">Edit targets</button></div></div>
+    ${targetRow('Weekly sales',w.sales,st,'week before '+money(l.sales))}
+    ${targetRow('Weekly profit',w.profit,pt,'week before '+money(l.profit))}
     <div class="hint">Sales = invoices marked paid this week. Profit = those sales less every expense dated this week. The profit target pays both directors (${money(1758)} each), sets aside GST and the loan reserve, and leaves a buffer.</div>
   </div>`;
 }
@@ -3443,7 +3539,10 @@ function weekJobRows(from,to){
   rows.forEach(r=>{
     const ids=r.invs.map(i=>i.id);
     r.rev=r.invs.reduce((s,i)=>s+invTotal(i),0);
-    r.est=!r.invs.length&&r.job&&r.job.value?Number(r.job.value):0;
+    r.quotes=r.job?DB.invoices.filter(i=>i.type==='quote'&&i.jobId===r.job.id):[];
+    // a visit just to measure up / quote: nothing invoiced, and the job is a quote or still a lead
+    r.quoteOnly=!r.invs.length&&!!r.job&&(r.job.status==='quote'||['lead','quoted'].includes(r.job.stage)||r.quotes.length>0);
+    r.est=!r.invs.length&&!r.quoteOnly&&r.job&&r.job.value?Number(r.job.value):0;
     r.costs=costsFor(r.job&&r.job.id,ids).reduce((s,e)=>s+e.amount,0);
     r.profit=(r.rev||r.est)-r.costs;
   });
@@ -3457,19 +3556,25 @@ function weekBreakdownHtml(){
   const linked=new Set(rows.flatMap(r=>costsFor(r.job&&r.job.id,r.invs.map(i=>i.id)).map(e=>e.id)));
   const general=exps.filter(e=>!e.jobId&&!e.invoiceId);
   const tRev=rows.reduce((s,r)=>s+r.rev,0), tCost=rows.reduce((s,r)=>s+r.costs,0), tGen=general.reduce((s,e)=>s+e.amount,0);
-  const nav=`<div style="display:flex;gap:6px;align-items:center">
-      <button class="btn line sm" onclick="wkOffset--;wkRerender()">‹ Prev</button>
-      ${wkOffset?`<button class="btn ghost sm" onclick="wkOffset=0;wkRerender()">This week</button>`:''}
-      <button class="btn line sm" onclick="wkOffset++;wkRerender()" ${wkOffset>=0?'disabled':''}>Next ›</button></div>`;
+  const nav=weekNavHtml();
   let lastDay='', body='';
   rows.forEach(r=>{
     if(r.day!==lastDay){ lastDay=r.day; body+=`<tr class="mkt-sep"><td colspan="6">${esc(dayLabel(r.day))}</td></tr>`; }
     const j=r.job, inv=r.invs[0], ids=r.invs.map(i=>i.id);
     const name=j?(custName(j.customerId)!=='—'?custName(j.customerId):j.title):custName(inv.customerId);
     const margin=(r.rev||r.est)?Math.round(r.profit/(r.rev||r.est)*100):null;
+    if(r.quoteOnly){ const qv=r.quotes.reduce((s,q)=>s+invTotal(q),0);
+      body+=`<tr class="organic" style="background:#fafafa">
+      <td data-l=""><div class="t-name" style="cursor:pointer" onclick="openJob('${j.id}')">${esc(name)} <span class="badge amber" style="margin-left:4px">QUOTE ONLY</span></div><div class="muted" style="font-size:11.5px">${esc(j.title)}${j.time?' · '+esc(j.time):''} · not a paid job — left out of totals</div></td>
+      <td data-l="Quote">${r.quotes.length?r.quotes.map(q=>`<a href="#" onclick="previewInvoice('${q.id}');return false">${esc(q.number)}</a> <span class="badge gray">quote</span>`).join('<br>'):'<span class="muted">no quote sent yet</span>'}<div style="margin-top:4px">${linkInvSelect(j)}</div></td>
+      <td data-l="Quoted" class="r"><span class="muted">${qv?money(qv)+' quoted':'—'}</span></td>
+      <td data-l="Costs" class="r"><a href="#" onclick="openJobCosts('${j.id}','');return false">${money(r.costs)}</a></td>
+      <td data-l="Profit" class="r muted">${r.costs?money(-r.costs):'—'}</td>
+      <td data-l="" class="r" style="white-space:nowrap"><button class="btn ghost sm" onclick="wkAddCost('${j.id}','')">+ Cost</button></td></tr>`;
+      return; }
     body+=`<tr>
       <td data-l=""><div class="t-name" style="cursor:pointer" onclick="${j?`openJob('${j.id}')`:`previewInvoice('${inv.id}')`}">${esc(name)}</div><div class="muted" style="font-size:11.5px">${esc(j?j.title:invDesc(inv))}${j&&j.time?' · '+esc(j.time):''}${r.paidThisWeek?' · <b>paid this week</b>':''}</div></td>
-      <td data-l="Invoice">${r.invs.length?r.invs.map(i=>`<a href="#" onclick="previewInvoice('${i.id}');return false">${esc(i.number)}</a> ${invBadge(i.status)}`).join('<br>'):'<span class="muted">not invoiced</span>'}</td>
+      <td data-l="Invoice">${r.invs.length?r.invs.map(i=>`<a href="#" onclick="previewInvoice('${i.id}');return false">${esc(i.number)}</a> ${invBadge(i.status)}`).join('<br>'):(j?linkInvSelect(j):'<span class="muted">not invoiced</span>')}</td>
       <td data-l="Revenue" class="r">${r.rev?money(r.rev):(r.est?`<span class="muted">${money(r.est)} est.</span>`:'—')}</td>
       <td data-l="Costs" class="r"><a href="#" onclick="openJobCosts('${j?j.id:''}','${ids.join(',')}');return false">${money(r.costs)}</a></td>
       <td data-l="Profit" class="r t-name" style="color:${r.profit>=0?'var(--ok)':'var(--danger)'}">${money(r.profit)}${margin!=null?`<div class="muted" style="font-size:11px;font-weight:500">${margin}%</div>`:''}</td>
@@ -3513,7 +3618,15 @@ function weekBreakdownHtml(){
     ${exps.length?`<div class="mkt-wrap"><table class="mkt wk"><thead><tr><th>Date</th><th>Expense</th><th>Job</th><th class="r">Amount</th><th></th></tr></thead><tbody>${expRows}</tbody></table></div>`:'<div class="muted">No expenses dated this week.</div>'}
     ${stockHtml()}`;
 }
-function wkRerender(){ const c=document.getElementById('wkCard'); if(c) c.innerHTML=weekBreakdownHtml(); else rerenderFin(); }
+function weekNavHtml(){ return `<div style="display:flex;gap:6px;align-items:center">
+      <button class="btn line sm" onclick="wkGo(-1)">‹ Prev week</button>
+      ${wkOffset?`<button class="btn ghost sm" onclick="wkGo(0)">This week</button>`:''}
+      <button class="btn line sm" onclick="wkGo(1)" ${wkOffset>=0?'disabled':''}>Next ›</button></div>`; }
+function wkGo(d){ wkOffset=d===0?0:Math.min(0,wkOffset+d); wkRerender(); }
+function wkRerender(){   // targets + week-by-job move together
+  const c=document.getElementById('wkCard'), t=document.getElementById('tgCard');
+  if(c) c.innerHTML=weekBreakdownHtml(); if(t) t.outerHTML=weeklyTargetsHtml().replace('<div class="card pad"','<div class="card pad" id="tgCard"');
+  if(!c) rerenderFin(); }
 function jobOptLabel(j){ const n=custName(j.customerId); return (j.date?fmtDate(j.date)+' · ':'')+(n!=='—'?n+' — ':'')+(j.title||''); }
 function expJobSelect(e,cur,rows,id){
   const near=DB.jobs.filter(j=>j.date&&e.date&&Math.abs((new Date(j.date)-new Date(e.date))/864e5)<=21).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
@@ -3748,7 +3861,7 @@ function viewFinancials(){
   const pt=payTotals();
   const owedTxt=Object.entries(pt.owedBy).map(([w,v])=>esc(w)+' '+money(v)).join(' · ')||'nothing owed back';
   c.innerHTML=`
-   ${weeklyTargetsHtml()}
+   ${weeklyTargetsHtml().replace('<div class="card pad"','<div class="card pad" id="tgCard"')}
    ${inboxMatchHtml()}
    <div class="card pad" id="wkCard" style="margin-bottom:18px">${weekBreakdownHtml()}</div>
    <div class="grid stat-grid" style="margin-bottom:22px">
@@ -3757,6 +3870,7 @@ function viewFinancials(){
      ${stat('Net profit',money(net),'revenue − expenses','✓')}
      ${stat('Owed back to partners',money(pt.owed),owedTxt+(pt.due?' · bills due '+money(pt.due):''),'◍')}
    </div>
+   <div class="card pad" id="jpCard" style="margin-bottom:18px">${jobProfitHtml()}</div>
    <div class="card pad" id="basCard" style="margin-bottom:18px">${basHtml()}</div>
    <div class="card pad" style="margin-bottom:18px">
      <div class="section-head"><h2>Google Sheet</h2><a href="https://docs.google.com/spreadsheets/d/${esc(sheetId())}" target="_blank" class="btn line sm">Open sheet ↗</a></div>
