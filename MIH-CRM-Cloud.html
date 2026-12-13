@@ -401,7 +401,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.14-77';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.14-79';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.readonly';
@@ -1213,8 +1213,13 @@ async function renameInbox(path,date,amount){
   const it=DB.inbox.find(x=>x.path===path); if(it) Object.assign(it,{path:to,name:to.slice(6),...inboxMeta(to.slice(6))});
   return to;
 }
-function receiptCandidates(it){
+function receiptCandidates(it,narrow){
   const d0=it.date?new Date(it.date):new Date();
+  if(!narrow&&it.amount!=null){   // dropdown: same amount anywhere in the last year, then the usual nearby ones
+    const pool=DB.expenses.filter(e=>!e.receiptPath&&e.date&&e.amount>0&&!(receiptItems(e).length&&e.amount<0.005));
+    const exact=pool.filter(e=>Math.abs(e.amount-it.amount)<0.01&&Math.abs((new Date(e.date)-d0)/864e5)<=365).sort((a,b)=>Math.abs(new Date(a.date)-d0)-Math.abs(new Date(b.date)-d0));
+    return [...exact,...receiptCandidates(it,true).filter(e=>!exact.includes(e))];
+  }
   return DB.expenses.filter(e=>!e.receiptPath&&e.date&&e.amount>0&&!(receiptItems(e).length&&e.amount<0.005)&&!(e.importRef&&ITEM_RX.test(e.importRef)))
     .map(e=>({e,days:(new Date(e.date)-d0)/864e5})).filter(x=>/drv-/.test(it.name||'')?(x.days>=-180&&x.days<=5):(x.days>=-3&&x.days<=10))   // Drive scans are often done weeks later
     .sort((a,b)=>(it.amount!=null?(Math.abs(a.e.amount-it.amount)-Math.abs(b.e.amount-it.amount)):0)||Math.abs(a.days)-Math.abs(b.days)).map(x=>x.e);
@@ -1223,7 +1228,7 @@ function receiptCandidates(it){
 async function autoMatchReceipts(){
   let n=0;
   for(const it of [...DB.inbox]){ if(it.amount==null) continue;
-    const hits=receiptCandidates(it).filter(e=>Math.abs(e.amount-it.amount)<0.01);
+    const hits=receiptCandidates(it,true).filter(e=>Math.abs(e.amount-it.amount)<0.01);
     if(hits.length===1){ try{ await attachReceipt(hits[0].id,it.path,true); n++; }catch(e){} } }
   return n;
 }
@@ -1248,13 +1253,13 @@ async function driveJson(url,retried){
   console.warn('Drive',r.status,msg,reason);
   // token from before Drive was allowed: get a fresh one once and try again
   if((r.status===401||/insufficient|scope/i.test(msg+reason))&&!retried){ GAuth.token=null; try{ localStorage.removeItem('mih_gtok'); }catch(e){} if(await refreshGoogleToken()) return driveJson(url,true); }
-  if(/has not been used|is disabled|SERVICE_DISABLED|accessNotConfigured/i.test(msg+reason)) throw new Error('DRIVE_API_OFF');
+  if(/has not been used|is disabled|SERVICE_DISABLED|accessNotConfigured/i.test(msg+reason)){ window._driveErr=msg; throw new Error('DRIVE_API_OFF'); }
   if(/insufficient|scope/i.test(msg+reason)||r.status===401) throw new Error('NO_DRIVE');
   throw new Error('Drive '+r.status+(msg?' — '+msg:''));
 }
 async function driveReceiptsFolder(){
   if(DB.settings.driveReceiptsFolder) return DB.settings.driveReceiptsFolder;
-  const q=encodeURIComponent("mimeType='application/vnd.google-apps.folder' and name contains 'eceipt' and trashed=false");
+  const q=encodeURIComponent("mimeType='application/vnd.google-apps.folder' and name contains 'receipt' and trashed=false");
   const {files=[]}=await driveJson(`${DRIVE}?q=${q}&fields=files(id,name,parents)&pageSize=50`);
   let best=null;
   for(const f of files){ let parent='';
@@ -1278,7 +1283,12 @@ async function importDriveReceipts(){
   if(driveBusy) return; if(!(await haveGoogle())) return toast('Sign in with Google first (Settings)');
   driveBusy=true; toast('Looking in Google Drive…');
   try{
-    const folder=await driveReceiptsFolder(); if(!folder) return toast('Couldn\'t find a "receipts" folder in your Google Drive');
+    let folder=await driveReceiptsFolder();
+    if(!folder){   // fall back to a pasted folder link
+      const link=prompt('Couldn\'t find your receipts folder automatically.\n\nOpen the folder in Google Drive, copy the link from the address bar, and paste it here:');
+      const id=(/folders\/([\w-]+)/.exec(link||'')||[])[1]||(/^[\w-]{20,}$/.test((link||'').trim())?link.trim():'');
+      if(!id) return toast('No folder link — import cancelled');
+      DB.settings.driveReceiptsFolder=id; try{ await saveSettingsRow(); }catch(e){} folder=id; }
     const files=(await driveListAll(folder)).filter(f=>/^image\/|pdf/.test(f.mimeType)&&!(Number(f.size)>15e6));
     const have=new Set([...DB.inbox.map(x=>x.path),...DB.expenses.map(e=>e.receiptPath||'')].map(p=>(/drv-([\w-]+)/.exec(p)||[])[1]).filter(Boolean));
     const todo=files.filter(f=>!have.has(f.id));
@@ -1297,7 +1307,12 @@ async function importDriveReceipts(){
     toast('Imported '+n+' receipt'+(n===1?'':'s')+' from Drive'+(fail?' ('+fail+' failed)':'')+(m?' · '+m+' matched':'')+' — add totals to match the rest');
   }catch(e){
     if(e.message==='NO_DRIVE') toast('Google Drive access needed — sign out and back in once to allow it');
-    else if(e.message==='DRIVE_API_OFF') toast('Google says the Drive API is off for this app — enable it in the Cloud project that holds the sign-in key (can take ~5 min to apply)');
+    else if(e.message==='DRIVE_API_OFF'){   // show Google's own message: it names the exact project and has the enable link
+      const m=window._driveErr||'', proj=(/project (\d+)/.exec(m)||[])[1]||'', link=(/https:\/\/\S+/.exec(m)||[])[0]||'';
+      modal('Google Drive API is off for this app',`<div class="hint" style="margin-bottom:10px">Google's message:</div>
+        <div style="background:#f7f6fb;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12.5px;word-break:break-word">${esc(m)}</div>
+        ${proj?`<div style="margin-top:12px">The CRM's Google sign-in belongs to project number <b>${esc(proj)}</b>. Open the link below <b>while signed in to the Google account that owns that project</b> and click <b>Enable</b>.</div>`:''}
+        ${link?`<a class="btn" style="margin-top:12px;display:inline-block" href="${esc(link.replace(/[.,)]+$/,''))}" target="_blank" rel="noopener">Open in Google Cloud ↗</a>`:''}`,[]); }
     else toast('Drive import failed: '+e.message);
   }finally{ driveBusy=false; }
 }
@@ -1322,7 +1337,7 @@ function inboxMatchHtml(){
         <div class="muted" style="font-size:11.5px;margin:6px 0">${/drv-/.test(it.name)?'Drive scan · ':''}${it.date?fmtDate(it.date):''}</div>
         <input type="number" step="0.01" inputmode="decimal" placeholder="Total on receipt $" value="${it.amount!=null?it.amount:''}" style="width:100%;margin-bottom:6px" onchange="setInboxAmount('${it.path}',this.value)">
         <select onchange="if(this.value)attachReceipt(this.value,'${it.path}')" style="width:100%"><option value="">— attach to expense… —</option>
-          ${c.map(e=>`<option value="${e.id}">${fmtDate(e.date)} · ${money(e.amount)} · ${esc((e.description||e.category).slice(0,34))}</option>`).join('')}</select>
+          ${c.map(e=>`<option value="${e.id}">${it.amount!=null&&Math.abs(e.amount-it.amount)<0.01?'★ ':''}${fmtDate(e.date)} · ${money(e.amount)} · ${esc((e.description||e.category).slice(0,34))}</option>`).join('')}</select>
         <button class="btn line sm" style="margin-top:6px;color:var(--danger)" onclick="deleteInbox('${it.path}')">🗑 Delete</button></div>`; }).join('')}
     </div></div>`;
 }
