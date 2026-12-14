@@ -401,7 +401,7 @@ table.mkt tr.mkt-sep td{font-size:11px;font-weight:700;text-transform:uppercase;
    MIH CRM — CLOUD (Supabase, shared workspace, Google sign-in)
    ===================================================================== */
 const CFG_KEY='mih_sb_cfg';
-const APP_VERSION='2026.12.14-79';   /* bump this when deploying; phones auto-refresh to match */
+const APP_VERSION='2026.12.15-81';   /* bump this when deploying; phones auto-refresh to match */
 const GST_DIVISOR=11;
 const CAL_SCOPE='https://www.googleapis.com/auth/calendar';
 const OAUTH_SCOPES='https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.readonly';
@@ -556,6 +556,7 @@ async function onSignedIn(session){
     render();
     { const n=dueLeads().length; if(n) setTimeout(()=>toast('☎ '+n+' lead'+(n>1?'s':'')+' to chase today'),700); }
     if(location.hash==='#leads') go('leads');
+    handleTextHash();
     if(!GAuth.token||gTokExpired()) refreshGoogleToken().then(ok=>{ if(ok&&currentView==='calendar') render(); });
     setInterval(()=>{ if(gTokExpired()) refreshGoogleToken(); },5*60*1000);
     startLeadAlerts();
@@ -1142,8 +1143,9 @@ function inboxMeta(name){ const m=/^(\d{4}-\d{2}-\d{2})_([\d.]+|x)_/.exec(name)|
 async function loadInbox(){
   try{ const {data,error}=await sb.storage.from('receipts').list('inbox',{limit:500,sortBy:{column:'name',order:'desc'}});
     if(error) return;
-    const used=new Set(DB.expenses.map(e=>e.receiptPath).filter(Boolean));
-    DB.inbox=(data||[]).filter(f=>f.name&&!f.name.startsWith('.')).map(f=>({path:'inbox/'+f.name,name:f.name,...inboxMeta(f.name)})).filter(f=>!used.has(f.path));
+    const used=new Set(DB.expenses.map(e=>e.receiptPath).filter(Boolean)), open=new Set(DB.settings.receiptsOpen||[]);
+    // a file stays here until it's attached — or, for a PDF holding several receipts, until you tap Done
+    DB.inbox=(data||[]).filter(f=>f.name&&!f.name.startsWith('.')).map(f=>({path:'inbox/'+f.name,name:f.name,...inboxMeta(f.name)})).filter(f=>!used.has(f.path)||open.has(f.path));
   }catch(e){}
 }
 // date field: calendar picker (defaults to today) + one-tap Today / Yesterday
@@ -1232,13 +1234,50 @@ async function autoMatchReceipts(){
     if(hits.length===1){ try{ await attachReceipt(hits[0].id,it.path,true); n++; }catch(e){} } }
   return n;
 }
-async function attachReceipt(expId,path,quiet){
+async function attachReceipt(expId,path,quiet,keepOpen){
   const e=DB.expenses.find(x=>x.id===expId); if(!e) return;
-  e.receiptPath=path; await upsertExp(e); DB.inbox=DB.inbox.filter(x=>x.path!==path);
+  if(!quiet&&e.receiptPath&&e.receiptPath!==path&&!confirm('“'+(e.description||e.category)+'” already has a receipt. Replace it with this one?')) return;
+  e.receiptPath=path; await upsertExp(e);
+  if(keepOpen){   // keep the file in the list so more expenses can be ticked off from the same PDF
+    const o=new Set(DB.settings.receiptsOpen||[]); if(!o.has(path)){ o.add(path); DB.settings.receiptsOpen=[...o]; try{ await saveSettingsRow(); }catch(_){} } }
+  else DB.inbox=DB.inbox.filter(x=>x.path!==path);
   if(!quiet){ toast('Receipt attached to '+(e.description||e.category)); rerenderFin(); }
 }
+async function detachReceipt(expId){ const e=DB.expenses.find(x=>x.id===expId); if(!e) return; e.receiptPath=''; await upsertExp(e); rerenderFin(); toast('Unlinked'); }
+async function receiptDone(path){
+  DB.settings.receiptsOpen=(DB.settings.receiptsOpen||[]).filter(p=>p!==path); try{ await saveSettingsRow(); }catch(_){}
+  DB.inbox=DB.inbox.filter(x=>x.path!==path); rerenderFin(); toast('Receipt filed ✓');
+}
+// search every expense (any date) by words, amount or date
+function receiptSearch(path){
+  window._rsPath=path;
+  modal('Find the expense',`<input id="rs_q" type="search" autocomplete="off" placeholder="e.g. sparky · 208.31 · 16/11 · bunnings oxley" oninput="renderReceiptSearch()" style="width:100%">
+    <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin:8px 0"><input type="checkbox" id="rs_all" style="width:auto" onchange="renderReceiptSearch()"> Include expenses that already have a receipt</label>
+    <div id="rs_res" style="max-height:55vh;overflow:auto"></div>`,[],'wide');
+  renderReceiptSearch(); setTimeout(()=>{ const i=document.getElementById('rs_q'); if(i) i.focus(); },50);
+}
+function expenseSearch(q,all){
+  q=(q||'').trim().toLowerCase(); const words=q.split(/\s+/).filter(Boolean);
+  return DB.expenses.filter(e=>e.amount>0&&(all||!e.receiptPath)&&!(receiptItems(e).length&&e.amount<0.005)).filter(e=>{
+    if(!words.length) return true;
+    const hay=[e.description,e.category,e.paidFrom,fmtDate(e.date),e.date,(DB.jobs.find(j=>j.id===e.jobId)||{}).title].join(' ').toLowerCase();
+    return words.every(w=>{ const n=parseFloat(w.replace(/[$,]/g,''));
+      if(/^\$?[\d,]+(\.\d{1,2})?$/.test(w)&&!isNaN(n)) return Math.abs(e.amount-n)<0.01||String(e.amount.toFixed(2)).startsWith(w.replace(/[$,]/g,''))||hay.includes(w);
+      return hay.includes(w); });
+  }).sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0,80);
+}
+function renderReceiptSearch(){
+  const el=document.getElementById('rs_res'); if(!el) return;
+  const list=expenseSearch(val('rs_q'),(document.getElementById('rs_all')||{}).checked);
+  el.innerHTML=list.length?`<table><tbody>${list.map(e=>`<tr style="cursor:pointer" onclick="closeModal();attachReceipt('${e.id}',window._rsPath,false,true)">
+      <td style="white-space:nowrap">${fmtDate(e.date)}</td><td><div class="t-name">${e.receiptPath?'📎 ':''}${esc(e.description||e.category)}</div><div class="muted" style="font-size:11px">${esc(e.category)}${e.paidFrom?' · '+esc(e.paidFrom):''}</div></td>
+      <td style="text-align:right" class="t-name">${money(e.amount)}</td></tr>`).join('')}</tbody></table>`
+    :'<div class="muted" style="padding:10px">No expenses match. If the purchase isn\'t in the CRM yet, import that bank statement first.</div>';
+}
 async function deleteInbox(path){
-  if(!confirm('Delete this receipt photo?')) return;
+  const on=DB.expenses.filter(e=>e.receiptPath===path);
+  if(!confirm(on.length?'This receipt is attached to '+on.length+' expense(s). Delete it and unlink them?':'Delete this receipt photo?')) return;
+  for(const e of on){ e.receiptPath=''; try{ await upsertExp(e); }catch(_){} }
   const {error}=await sb.storage.from('receipts').remove([path]); if(error) return toast('Delete failed: '+error.message);
   DB.inbox=DB.inbox.filter(x=>x.path!==path); rerenderFin();
 }
@@ -1329,16 +1368,20 @@ function inboxMatchHtml(){
   return `<div class="card pad" style="margin-bottom:18px"><div class="section-head"><h2>🧾 Receipts to match · ${DB.inbox.length}</h2>
       <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn line sm" onclick="importDriveReceipts()">⬇ Google Drive</button><button class="btn line sm" onclick="autoMatchReceipts().then(n=>{toast(n?n+' matched':'No exact matches yet');rerenderFin();})">Auto-match</button>
       <label class="btn sm" style="cursor:pointer">+ Add<input type="file" accept="image/*,application/pdf" multiple hidden onchange="inboxUpload(this.files);this.value=''"></label></div></div>
-    <div class="hint" style="margin-bottom:10px">Pick the expense each receipt belongs to. Closest date and amount are listed first. Tap a photo to see it full size.</div>
+    <div class="hint" style="margin-bottom:10px">Pick the expense each receipt belongs to (★ = same amount), or 🔍 Search all expenses. A PDF with several receipts can be attached to several expenses — tap ✓ Done when it's finished. Attached receipts live on the expense (📎).</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px">
-    ${DB.inbox.map(it=>{ const c=receiptCandidates(it).slice(0,25);
-      return `<div style="border:1px solid var(--line);border-radius:12px;padding:10px">
+    ${DB.inbox.map(it=>{ const c=receiptCandidates(it).slice(0,25), on=DB.expenses.filter(e=>e.receiptPath===it.path);
+      return `<div style="border:1px solid ${on.length?'var(--ok)':'var(--line)'};border-radius:12px;padding:10px">
         <img id="ib_${it.name.replace(/\W/g,'')}" alt="receipt" style="width:100%;height:150px;object-fit:cover;border-radius:8px;background:#f3f1f8;cursor:pointer" onclick="viewReceipt('${it.path}')">
         <div class="muted" style="font-size:11.5px;margin:6px 0">${/drv-/.test(it.name)?'Drive scan · ':''}${it.date?fmtDate(it.date):''}</div>
+        ${on.length?`<div style="font-size:12px;margin-bottom:6px"><b>Attached to:</b>${on.map(e=>`<div style="display:flex;justify-content:space-between;gap:6px">📎 ${fmtDate(e.date)} · ${esc((e.description||e.category).slice(0,24))} · ${money(e.amount)}<a href="#" title="Unlink" onclick="detachReceipt('${e.id}');return false">✕</a></div>`).join('')}</div>`:''}
         <input type="number" step="0.01" inputmode="decimal" placeholder="Total on receipt $" value="${it.amount!=null?it.amount:''}" style="width:100%;margin-bottom:6px" onchange="setInboxAmount('${it.path}',this.value)">
-        <select onchange="if(this.value)attachReceipt(this.value,'${it.path}')" style="width:100%"><option value="">— attach to expense… —</option>
+        <select onchange="if(this.value)attachReceipt(this.value,'${it.path}',false,true)" style="width:100%"><option value="">— ${on.length?'attach another expense':'attach to expense'}… —</option>
           ${c.map(e=>`<option value="${e.id}">${it.amount!=null&&Math.abs(e.amount-it.amount)<0.01?'★ ':''}${fmtDate(e.date)} · ${money(e.amount)} · ${esc((e.description||e.category).slice(0,34))}</option>`).join('')}</select>
-        <button class="btn line sm" style="margin-top:6px;color:var(--danger)" onclick="deleteInbox('${it.path}')">🗑 Delete</button></div>`; }).join('')}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+          <button class="btn line sm" onclick="receiptSearch('${it.path}')">🔍 Search</button>
+          ${on.length?`<button class="btn sm" onclick="receiptDone('${it.path}')">✓ Done</button>`:''}
+          <button class="btn line sm" style="color:var(--danger)" onclick="deleteInbox('${it.path}')">🗑</button></div></div>`; }).join('')}
     </div></div>`;
 }
 
@@ -1406,7 +1449,7 @@ function leadCard(j){
   const ownTag=ok?`<span class="badge own-${ok}" style="margin-left:6px">${esc(j.ownerName)}</span>`:'';
   const meta=[j.service,(j.suburb||c.address||''),j.leadSource&&('via '+j.leadSource),leadAge(j)&&('in '+leadAge(j))].filter(Boolean).map(esc).join(' · ');
   const acts=[];
-  if(tel){ acts.push(`<a class="btn sm" href="tel:${esc(tel)}">📞 Call</a>`,`<a class="btn line sm" href="sms:${esc(tel)}">💬 Text</a>`); }
+  if(tel){ acts.push(`<a class="btn sm" href="tel:${esc(tel)}">📞 Call</a>`,`<button class="btn line sm" onclick="openLeadText('${j.id}')">💬 Text to book a call</button>`); }
   if(c.email) acts.push(`<a class="btn line sm" href="mailto:${esc(c.email)}">✉ Email</a>`);
   if(!lost) acts.push(
     `<button class="btn ghost sm" onclick="chaseLead('${j.id}')">✓ Chased</button>`,
@@ -1598,9 +1641,61 @@ async function enableAlerts(){
   notifyLocal('🔔 Lead alerts are on','You\'ll get a notification when a new enquiry comes in.','mih-test');
   toast(pushed?'Alerts on — including when the app is closed':'Alerts on while the CRM is open (run the push setup for closed-app alerts)');
 }
-function notifyLocal(title,body,tag){
+/* ---- text a lead to line up a call: ready-made message, sent from your own phone ---- */
+const TEXT_TEMPLATES={
+  new:'Hi {first}, it\'s {me} from Massive Integrated Homes — thanks for your enquiry{about}. When\'s a good time today for a quick call to go over it?',
+  follow:'Hi {first}, it\'s {me} from Massive Integrated Homes following up on your enquiry{about}. Are you still keen? Let me know a good time for a quick call and I\'ll ring you.'
+};
+function leadTextMsg(j,kind){
+  const c=custById(j.customerId)||{}, first=((c.name||leadName(j)||'').trim().split(/\s+/)[0])||'there';
+  const svc=(j.service||'').trim(), about=svc?' about '+svc.replace(/^([A-Z])(?=[a-z])/,ch=>ch.toLowerCase()):'';   // 'Electrical work' → 'electrical work', 'TV wall mounting' stays
+  const t=(DB.settings.textTemplates||{})[kind]||TEXT_TEMPLATES[kind];
+  return t.replace(/\{first\}/g,first).replace(/\{me\}/g,((me&&me.name)||'').split(/\s+/)[0]||'Mitch').replace(/\{about\}/g,about);
+}
+function smsHref(tel,body){ return 'sms:'+tel+'?body='+encodeURIComponent(body); }   // Android Messages reads ?body=
+function openLeadText(id){
+  const j=DB.jobs.find(x=>x.id===id); if(!j) return toast('Lead not found');
+  const c=custById(j.customerId)||{}, tel=telLink(c.phone);
+  if(!tel) return toast('No phone number for '+leadName(j));
+  const ageDays=j.createdAt?(Date.now()-new Date(j.createdAt))/864e5:0, kind=(isNewLead(j)&&ageDays<2)?'new':'follow';
+  window._lt={id,tel};
+  modal('Text '+leadName(j),`
+    <div class="seg" style="margin-bottom:10px"><button id="lt_new" class="${kind==='new'?'on':''}" onclick="ltPick('new')">New enquiry</button><button id="lt_follow" class="${kind==='follow'?'on':''}" onclick="ltPick('follow')">Follow-up</button></div>
+    <textarea id="lt_msg" rows="5" style="width:100%" oninput="ltSync()">${esc(leadTextMsg(j,kind))}</textarea>
+    <div class="muted" style="font-size:11.5px;margin-top:4px">To ${esc(c.phone)} · sent from your own phone, so replies and calls come to you.</div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:8px"><input type="checkbox" id="lt_save" style="width:auto"> Save this wording as my default for this type of text</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <a id="lt_go" class="btn" href="${esc(smsHref(tel,leadTextMsg(j,kind)))}" onclick="ltSent()">💬 Open in Messages</a>
+      <a class="btn line" href="tel:${esc(tel)}">📞 Call instead</a></div>
+    <div class="hint" style="margin-top:10px">After you tap Open, press send in Messages. The lead is marked “texted to line up a call” and set to chase tomorrow.</div>`,[]);
+  window._lt.kind=kind;
+}
+function ltPick(kind){ const j=DB.jobs.find(x=>x.id===window._lt.id); window._lt.kind=kind;
+  document.getElementById('lt_msg').value=leadTextMsg(j,kind); ['new','follow'].forEach(k=>document.getElementById('lt_'+k).className=k===kind?'on':''); ltSync(); }
+function ltSync(){ const a=document.getElementById('lt_go'); if(a) a.href=smsHref(window._lt.tel,val('lt_msg')); }
+async function ltSent(){
+  const {id,kind}=window._lt, msg=val('lt_msg'), j=DB.jobs.find(x=>x.id===id); if(!j) return;
+  if((document.getElementById('lt_save')||{}).checked){   // keep their wording, with the name/service turned back into placeholders
+    const c=custById(j.customerId)||{}, first=((c.name||'').trim().split(/\s+/)[0]);
+    let t=msg; if(first) t=t.split(first).join('{first}');
+    DB.settings.textTemplates=Object.assign({},DB.settings.textTemplates,{[kind]:t}); saveSettingsRow().catch(()=>{}); }
+  setTimeout(async()=>{   // let the Messages app open first
+    const upd=Object.assign({},j,claimLead(j),{notes:stampNote(j,'Texted to line up a call'),followupDate:addDaysISO(1),followupDone:false,
+      chaseCount:(j.chaseCount||0)+1,lastChasedAt:new Date().toISOString()});
+    try{ await upsertJob(upd); Object.assign(j,upd); }catch(e){ return toast('Could not log the text: '+e.message); }
+    closeModal(); if(currentView==='leads') render(); toast('Logged — chase again tomorrow'); },600);
+}
+// notification "Text now" opens the CRM at #text-<leadId>
+function handleTextHash(){
+  const m=/^#text-(.+)$/.exec(location.hash||''); if(!m) return;
+  history.replaceState(null,'',location.pathname+location.search+'#leads'); go('leads'); setTimeout(()=>openLeadText(decodeURIComponent(m[1])),300);
+}
+window.addEventListener('hashchange',handleTextHash);
+
+function notifyLocal(title,body,tag,url,actions){
   if(alertsState()!=='granted') return;
-  const opts={body,tag,icon:'milogo.png',badge:'milogo.png',data:{url:location.pathname+'#leads'}};
+  const opts={body,tag,icon:'milogo.png',badge:'milogo.png',data:{url:url||location.pathname+'#leads'}};
+  if(actions&&swReg) opts.actions=actions;
   try{ if(swReg) swReg.showNotification(title,opts); else new Notification(title,opts); }catch(e){ console.warn(e); }
 }
 async function pollNewLeads(){
@@ -1616,7 +1711,7 @@ async function pollNewLeads(){
       const j=rowToJob(r); DB.jobs.push(j); fresh++;
       if(j.customerId&&!custById(j.customerId)){ const c=await sb.from('customers').select('*').eq('id',j.customerId).maybeSingle(); if(c.data) DB.customers.push(rowToCust(c.data)); }
       const who=leadName(j);
-      notifyLocal('New lead: '+who,[j.service,j.suburb].filter(Boolean).join(' · ')||'Website enquiry','lead-'+j.id);
+      notifyLocal('New lead: '+who,[j.service,j.suburb].filter(Boolean).join(' · ')||'Website enquiry','lead-'+j.id,location.pathname+'#text-'+j.id,[{action:'text',title:'💬 Text to book a call'}]);
       toast('☎ New lead: '+who);
     }
     if(fresh){ leadTab='new'; render(); }
@@ -3684,7 +3779,7 @@ function weekBreakdownHtml(){
       :(isReceipt&&e.amount<0.005?'<span class="muted">all items allocated ✓</span>':expJobSelect(e,lj,rows));
     return `<tr${needsJob?' style="background:#fffbeb"':''}${child?' class="rc-item"':''}>
       <td data-l="${child?'':'Date'}" style="white-space:nowrap">${child?'':fmtDate(e.date)}</td>
-      <td data-l=""><div class="t-name" style="cursor:pointer${child?';font-weight:600':''}" onclick="openExpense('${e.id}')">${child?'↳ ':''}${esc(name)}</div><div class="muted" style="font-size:11px">${isReceipt&&e.amount>0.004?'unallocated part below · ':''}${sub}</div></td>
+      <td data-l=""><div class="t-name" style="cursor:pointer${child?';font-weight:600':''}" onclick="openExpense('${e.id}')">${child?'↳ ':''}${esc(name)}</div><div class="muted" style="font-size:11px">${e.receiptPath?`<a href="#" onclick="viewReceipt('${e.receiptPath}');return false">📎 receipt</a> · `:''}${isReceipt&&e.amount>0.004?'unallocated part below · ':''}${sub}</div></td>
       <td data-l="${child?'Goes to':'Job'}">${alloc}</td>
       <td data-l="${isReceipt?'Unallocated':'Amount'}" class="r"><input type="number" step="0.01" inputmode="decimal" value="${e.amount}" style="width:100px;text-align:right" onchange="wkSetAmount('${e.id}',this.value)"></td>
       <td data-l="" class="r" style="white-space:nowrap">${child?'':`<button class="btn line sm" onclick="splitExpense('${e.id}')">Break up</button> `}<button class="btn line sm" title="Delete" style="color:var(--danger)" onclick="wkDelete('${e.id}')">🗑</button></td>

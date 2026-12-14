@@ -13,13 +13,17 @@ self.addEventListener('push', e => {
     icon: 'milogo.png',
     badge: 'milogo.png',
     renotify: true,
-    data: { url: d.url || 'MIH-CRM-Cloud.html#leads' }
+    actions: d.actions || [],
+    data: { url: d.url || 'MIH-CRM-Cloud.html#leads', textUrl: d.textUrl || '' }
   }));
 });
 
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const url = new URL((e.notification.data && e.notification.data.url) || 'MIH-CRM-Cloud.html#leads', self.registration.scope).href;
+  const data = e.notification.data || {};
+  // "Text to book a call" button opens the CRM straight into the text for that lead
+  const target = (e.action === 'text' && data.textUrl) ? data.textUrl : (data.url || 'MIH-CRM-Cloud.html#leads');
+  const url = new URL(target, self.registration.scope).href;
   e.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const c of all) {
