@@ -431,7 +431,7 @@ const money=n=>{ n=Number(n)||0; return (n<0?'-':'')+'$'+Math.abs(n).toLocaleStr
 const esc=s=>(s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function fmtDate(d){ if(!d) return ''; const x=new Date(d+'T00:00:00'); return x.toLocaleDateString('en-AU',{day:'2-digit',month:'2-digit',year:'numeric'}); }
 function todayISO(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }   // local date, not UTC
-function toast(msg){ const t=document.createElement('div'); t.className='toast'; t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(),2400); }
+function toast(msg,ms){ const t=document.createElement('div'); t.className='toast'; t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(),ms||2400); }
 const val=id=>{ const e=document.getElementById(id); return e?e.value:''; };
 const custById=id=>DB.customers.find(c=>c.id===id);
 function custName(id){ const c=custById(id); return c?c.name:'—'; }
@@ -2539,15 +2539,16 @@ async function docImage(html){
   } finally { document.body.removeChild(wrap); }
 }
 async function textImage(html,c,msg,name){
+  const tel=telLink(c&&c.phone);
+  let copied=false;   // copy the number FIRST, while the tap is still fresh (browsers block it after a slow await)
+  if(tel){ try{ await navigator.clipboard.writeText(c.phone.replace(/\s+/g,'')); copied=true; }catch(e){} }
   toast('Making picture for text…');
   let blob; try{ blob=await docImage(html); }catch(e){ return toast('Could not make the picture: '+(e.message||'')); }
   if(!blob) return toast('Could not make the picture');
-  const tel=telLink(c&&c.phone);
   const file=new File([blob],name,{type:'image/jpeg'});
-  if(tel){ try{ await navigator.clipboard.writeText(c.phone.replace(/\s+/g,'')); }catch(e){} }
   try{
     if(navigator.canShare&&navigator.canShare({files:[file]})){
-      if(tel) toast('Number copied ('+c.phone+') — choose Messages, then paste it in “To”');
+      if(tel) toast(copied?'Number copied ('+c.phone+') — choose Messages, then paste it in “To”':'Customer number: '+c.phone+' — choose Messages and type it in “To”',6000);
       await navigator.share({files:[file],text:msg}); return;
     }
   }catch(e){ if(e&&e.name==='AbortError') return; console.warn(e); }
